@@ -44,9 +44,18 @@ jobs:
           cp build/haxball_client.exe dist/
           cp -r assets dist/
           cp *.hbs dist/ 2>/dev/null || true
-          ldd build/haxball_client.exe | grep -i '/mingw64/bin/' | awk '{print $3}' | while read -r dll; do
-            [ -n "$dll" ] && cp -v "$dll" dist/
-          done
+          copy_deps() {
+            ldd "$1" | grep -i '/mingw64/bin/' | awk '{print $3}' | while read -r dll; do
+              [ -n "$dll" ] && cp -uv "$dll" dist/
+            done
+          }
+          copy_deps build/haxball_client.exe
+          # MSYS2's SDL2 package uses sdl2-compat, which loads SDL3.dll dynamically via LoadLibrary
+          if [ -f /mingw64/bin/SDL3.dll ]; then
+            cp -uv /mingw64/bin/SDL3.dll dist/
+            copy_deps /mingw64/bin/SDL3.dll
+          fi
+          ls -lh dist/
           powershell.exe -NoProfile -Command "Compress-Archive -Path dist/* -DestinationPath HaxballCPP-Windows.zip -Force"
 
       - name: Upload Windows Artifact
