@@ -36,6 +36,7 @@ static uint8_t paethPredictor(int a, int b, int c) {
     return static_cast<uint8_t>(c);
 }
 
+// Decodes embedded PNGs inside NotoColorEmoji.ttf (8-bit RGBA, 8-bit Palette, and 4-bit Palette)
 static bool decodeEmbeddedPngRGBA(const uint8_t* pngData, size_t pngLen, int& outW, int& outH, std::vector<uint32_t>& outRGBA) {
     if (pngLen < 33 || std::memcmp(pngData, "\x89PNG\r\n\x1a\n", 8) != 0) return false;
 
@@ -144,7 +145,7 @@ static bool decodeEmbeddedPngRGBA(const uint8_t* pngData, size_t pngLen, int& ou
                 b = palette[idx][2];
                 a = palette[idx][3];
             }
-
+            // Pack as RGBA32 (little-endian: R at byte 0, G at byte 1, B at byte 2, A at byte 3)
             outRGBA[y * outW + x] = static_cast<uint32_t>(r) |
                                     (static_cast<uint32_t>(g) << 8) |
                                     (static_cast<uint32_t>(b) << 16) |
@@ -189,6 +190,7 @@ public:
         if (initialized) return;
         initialized = true;
 
+        // 1. Load NotoColorEmoji.ttf for full-color emojis
         const char* emojiPaths[] = {
             "assets/fonts/NotoColorEmoji.ttf",
             "../assets/fonts/NotoColorEmoji.ttf",
@@ -207,6 +209,7 @@ public:
             }
         }
 
+        // 2. Load DejaVuSans or NotoSansSymbols2 for monochrome vector symbol fallbacks
         const char* symPaths[] = {
             "assets/fonts/DejaVuSans.ttf",
             "../assets/fonts/DejaVuSans.ttf",
@@ -327,6 +330,7 @@ public:
             return &it->second;
         }
 
+        // Prevent unbounded GPU texture growth in unicode-spam rooms
         if (glyphCache.size() >= 512) {
             for (auto& kv : glyphCache) {
                 if (kv.second.texture) SDL_DestroyTexture(kv.second.texture);
@@ -335,7 +339,7 @@ public:
         }
 
         CachedEmojiGlyph entry;
-
+        // 1. Try NotoColorEmoji CBDT/CBLC lookup
         int cw = 0, ch = 0;
         std::vector<uint32_t> crgba;
         if (decodeColorEmojiPixelData(cp, cw, ch, crgba)) {
@@ -352,6 +356,7 @@ public:
             }
         }
 
+        // 2. Fallback to vector symbol font via stb_truetype
         if (!entry.valid && hasSymbolFont) {
             int gIdx = stbtt_FindGlyphIndex(&symbolFontInfo, static_cast<int>(cp));
             if (gIdx != 0) {
@@ -386,19 +391,20 @@ public:
 
 static SharedEmojiSystem g_emojiSystem;
 
-}
+} // anonymous namespace
 
 static uint32_t normalizeCodepoint(uint32_t cp) {
     if (cp == 0x3000 || cp == 0x00A0 || (cp >= 0x2000 && cp <= 0x200A)) return ' ';
-
+    // Strip zero-width space, zero-width joiner, variation selectors, and skin tone modifiers
     if (cp == 0x200B || cp == 0x200C || cp == 0x200D || cp == 0xFEFF) return 0;
     if (cp >= 0xFE00 && cp <= 0xFE0F) return 0;
     if (cp >= 0x1F3FB && cp <= 0x1F3FF) return 0;
-
+    // Combining Diacritical Marks (U+0300..U+036F)
     if (cp >= 0x0300 && cp <= 0x036F) return 0;
 
     if (cp >= 0xFF01 && cp <= 0xFF5E) return cp - 0xFEE0;
 
+    // Mathematical Alphanumeric Symbols (U+1D400 .. U+1D7FF)
     static const uint32_t mathAlphaStarts[] = {
         0x1D400, 0x1D434, 0x1D468, 0x1D49C, 0x1D4D0, 0x1D504,
         0x1D538, 0x1D56C, 0x1D5A0, 0x1D5D4, 0x1D608, 0x1D63C, 0x1D670
@@ -414,6 +420,7 @@ static uint32_t normalizeCodepoint(uint32_t cp) {
         if (cp >= start && cp < start + 10) return '0' + (cp - start);
     }
 
+    // Box drawing & vertical bars (e.g. ┆, │, ┃, ｜)
     if (cp == 0x2502 || cp == 0x2503 || cp == 0x2506 || cp == 0x2507 ||
         cp == 0x250A || cp == 0x250B || cp == 0x2758 || cp == 0x2759 || cp == 0x275A) {
         return '|';
@@ -424,6 +431,7 @@ static uint32_t normalizeCodepoint(uint32_t cp) {
     if (cp == 0x201C || cp == 0x201D) return '"';
     if (cp == 0x2026) return '.';
 
+    // Turkish & Eastern European common characters
     switch (cp) {
         case 0x011E: return 'G'; case 0x011F: return 'g';
         case 0x0130: return 'I'; case 0x0131: return 'i';
@@ -433,11 +441,13 @@ static uint32_t normalizeCodepoint(uint32_t cp) {
         default: break;
     }
 
+    // Circled Latin / Enclosed Alphanumeric Supplement (e.g. 🅑 🅘 🅙 🅘 or 🅐..🅩)
     if (cp >= 0x1F150 && cp <= 0x1F169) return 'A' + (cp - 0x1F150);
     if (cp >= 0x1F170 && cp <= 0x1F189) return 'A' + (cp - 0x1F170);
-    if (cp >= 0x24B6 && cp <= 0x24CF) return 'A' + (cp - 0x24B6);
-    if (cp >= 0x24D0 && cp <= 0x24E9) return 'a' + (cp - 0x24D0);
+    if (cp >= 0x24B6 && cp <= 0x24CF) return 'A' + (cp - 0x24B6); // Circled uppercase
+    if (cp >= 0x24D0 && cp <= 0x24E9) return 'a' + (cp - 0x24D0); // Circled lowercase
 
+    // Small caps common in Haxball room titles
     switch (cp) {
         case 0x1D00: return 'A'; case 0x0299: return 'B'; case 0x1D04: return 'C';
         case 0x1D05: return 'D'; case 0x1D07: return 'E'; case 0x0493: return 'F';
@@ -506,11 +516,11 @@ std::string FontRenderer::clipUTF8Codepoints(const std::string& text, size_t max
             cp = ((b0 & 0x07) << 18) | ((static_cast<uint8_t>(text[i + 1]) & 0x3F) << 12) | ((static_cast<uint8_t>(text[i + 2]) & 0x3F) << 6) | (static_cast<uint8_t>(text[i + 3]) & 0x3F); step = 4;
         }
         i += step;
-
+        // Variation selectors / ZWJ don't count toward visible character limit
         if (cp >= 0xFE00 && cp <= 0xFE0F) continue;
         if (cp == 0x200D) continue;
         count++;
-
+        // Also include trailing variation selector if present right after
         if (i + 2 < n && static_cast<uint8_t>(text[i]) == 0xEF && static_cast<uint8_t>(text[i + 1]) == 0xB8) {
             i += 3;
         }
@@ -555,7 +565,7 @@ bool FontRenderer::init(SDL_Renderer* renderer, const std::string& fontPath, flo
     atlasWidth = 1024;
     atlasHeight = 512;
     std::vector<unsigned char> tempBitmap(atlasWidth * atlasHeight, 0);
-    constexpr int kNumChars = 224;
+    constexpr int kNumChars = 224; // U+0020 .. U+00FF
     stbtt_bakedchar cdata[kNumChars];
 
     int result = stbtt_BakeFontBitmap(fontBuffer.data(), 0, fontSize, tempBitmap.data(), atlasWidth, atlasHeight, 32, kNumChars, cdata);
@@ -765,24 +775,110 @@ void FontRenderer::drawTextShadow(SDL_Renderer* renderer, const std::string& tex
     uint8_t shadowAlpha = static_cast<uint8_t>((color.a * 190) / 255);
     SDL_Color shCol{0, 0, 0, shadowAlpha};
 
+    auto drawCombined = [&](const uint32_t* cps, size_t cnt) {
+        if (cnt == 0) return;
+        float totalW = (align == TextAlign::Left) ? 0.0f : measureDecodedSpan(cps, cnt, scale);
+
+        // Fast path: if all glyphs are in the main atlas (<= 255), batch shadow + foreground in ONE draw call!
+        bool allAtlas = true;
+        for (size_t i = 0; i < cnt; ++i) {
+            if (cps[i] > 255) { allAtlas = false; break; }
+        }
+        if (allAtlas) {
+            float startX = x;
+            if (align == TextAlign::Center) startX -= totalW * 0.5f;
+            else if (align == TextAlign::Right) startX -= totalW;
+
+            thread_local std::vector<SDL_Vertex> verts;
+            thread_local std::vector<int> indices;
+            verts.clear();
+            indices.clear();
+            verts.reserve(cnt * 8);
+            indices.reserve(cnt * 12);
+
+            const int numGlyphs = static_cast<int>(glyphs.size());
+            const float baseY = y + fontSize * 0.82f * scale;
+
+            // Shadow pass first (behind foreground)
+            float curX = startX + shadowOffset;
+            float curY = baseY + shadowOffset;
+            for (size_t i = 0; i < cnt; ++i) {
+                int idx = static_cast<int>(cps[i]) - 32;
+                if (idx >= 0 && idx < numGlyphs) {
+                    const auto& g = glyphs[idx];
+                    if (g.srcRect.w > 0 && g.srcRect.h > 0) {
+                        float x0 = curX + g.xOffset * scale;
+                        float y0 = curY + g.yOffset * scale;
+                        float x1 = x0 + g.srcRect.w * scale;
+                        float y1 = y0 + g.srcRect.h * scale;
+                        int base = static_cast<int>(verts.size());
+                        verts.push_back({{x0, y0}, shCol, {g.u0, g.v0}});
+                        verts.push_back({{x1, y0}, shCol, {g.u1, g.v0}});
+                        verts.push_back({{x1, y1}, shCol, {g.u1, g.v1}});
+                        verts.push_back({{x0, y1}, shCol, {g.u0, g.v1}});
+                        indices.push_back(base);
+                        indices.push_back(base + 1);
+                        indices.push_back(base + 2);
+                        indices.push_back(base);
+                        indices.push_back(base + 2);
+                        indices.push_back(base + 3);
+                    }
+                    curX += g.xAdvance * scale;
+                }
+            }
+
+            // Foreground pass on top
+            curX = startX;
+            curY = baseY;
+            for (size_t i = 0; i < cnt; ++i) {
+                int idx = static_cast<int>(cps[i]) - 32;
+                if (idx >= 0 && idx < numGlyphs) {
+                    const auto& g = glyphs[idx];
+                    if (g.srcRect.w > 0 && g.srcRect.h > 0) {
+                        float x0 = curX + g.xOffset * scale;
+                        float y0 = curY + g.yOffset * scale;
+                        float x1 = x0 + g.srcRect.w * scale;
+                        float y1 = y0 + g.srcRect.h * scale;
+                        int base = static_cast<int>(verts.size());
+                        verts.push_back({{x0, y0}, color, {g.u0, g.v0}});
+                        verts.push_back({{x1, y0}, color, {g.u1, g.v0}});
+                        verts.push_back({{x1, y1}, color, {g.u1, g.v1}});
+                        verts.push_back({{x0, y1}, color, {g.u0, g.v1}});
+                        indices.push_back(base);
+                        indices.push_back(base + 1);
+                        indices.push_back(base + 2);
+                        indices.push_back(base);
+                        indices.push_back(base + 2);
+                        indices.push_back(base + 3);
+                    }
+                    curX += g.xAdvance * scale;
+                }
+            }
+
+            if (!verts.empty()) {
+                SDL_RenderGeometry(renderer, fontAtlas,
+                                   verts.data(), static_cast<int>(verts.size()),
+                                   indices.data(), static_cast<int>(indices.size()));
+            }
+            return;
+        }
+
+        drawDecodedSpan(renderer, cps, cnt, totalW, x + shadowOffset, y + shadowOffset, shCol, align, scale, true);
+        drawDecodedSpan(renderer, cps, cnt, totalW, x, y, color, align, scale, false);
+    };
+
     if (text.size() <= 256) {
         uint32_t stackCps[256];
         size_t cnt = decodeNormalizedUTF8Into(text, stackCps, 256);
-        if (cnt == 0) return;
-        float totalW = (align == TextAlign::Left) ? 0.0f : measureDecodedSpan(stackCps, cnt, scale);
-        drawDecodedSpan(renderer, stackCps, cnt, totalW, x + shadowOffset, y + shadowOffset, shCol, align, scale, true);
-        drawDecodedSpan(renderer, stackCps, cnt, totalW, x, y, color, align, scale, false);
+        drawCombined(stackCps, cnt);
         return;
     }
     auto cps = decodeNormalizedUTF8(text);
-    if (cps.empty()) return;
-    float totalW = (align == TextAlign::Left) ? 0.0f : measureDecodedSpan(cps.data(), cps.size(), scale);
-    drawDecodedSpan(renderer, cps.data(), cps.size(), totalW, x + shadowOffset, y + shadowOffset, shCol, align, scale, true);
-    drawDecodedSpan(renderer, cps.data(), cps.size(), totalW, x, y, color, align, scale, false);
+    drawCombined(cps.data(), cps.size());
 }
 
 bool FontRenderer::decodeColorEmojiRGBA(uint32_t codepoint, int& outW, int& outH, std::vector<uint32_t>& outRGBA) {
     return g_emojiSystem.decodeColorEmojiPixelData(codepoint, outW, outH, outRGBA);
 }
 
-}
+} // namespace haxball

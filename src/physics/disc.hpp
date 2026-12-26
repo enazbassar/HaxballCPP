@@ -6,15 +6,16 @@
 
 namespace haxball {
 
+// Collision flags
 enum CollisionMask : int32_t {
-    COLL_BALL    = 1 << 0,
-    COLL_RED     = 1 << 1,
-    COLL_BLUE    = 1 << 2,
-    COLL_RED_KO  = 1 << 3,
-    COLL_BLUE_KO = 1 << 4,
-    COLL_WALL    = 1 << 5,
-    COLL_KICK    = 1 << 6,
-    COLL_SCORE   = 1 << 7,
+    COLL_BALL    = 1 << 0,  // 1
+    COLL_RED     = 1 << 1,  // 2
+    COLL_BLUE    = 1 << 2,  // 4
+    COLL_RED_KO  = 1 << 3,  // 8
+    COLL_BLUE_KO = 1 << 4,  // 16
+    COLL_WALL    = 1 << 5,  // 32
+    COLL_KICK    = 1 << 6,  // 64
+    COLL_SCORE   = 1 << 7,  // 128
     COLL_ALL     = 63
 };
 
@@ -28,7 +29,7 @@ struct Disc {
     double damping = 0.99;
     uint32_t color = 0xFFFFFF;
     int32_t cMask = 63;
-    int32_t cGroup = 193;
+    int32_t cGroup = 193; // 1 | 64 | 128
     int32_t playerId = -1;
 
     bool isImmovable() const { return invMass == 0.0; }
@@ -53,6 +54,22 @@ struct Disc {
         cMask = sr.readI32BE();
         cGroup = sr.readI32BE();
     }
+
+    void serialize(::BufferWriter& sw) const {
+        sw.writeF64BE(pos.x);
+        sw.writeF64BE(pos.y);
+        sw.writeF64BE(speed.x);
+        sw.writeF64BE(speed.y);
+        sw.writeF64BE(gravity.x);
+        sw.writeF64BE(gravity.y);
+        sw.writeF64BE(radius);
+        sw.writeF64BE(bCoef);
+        sw.writeF64BE(invMass);
+        sw.writeF64BE(damping);
+        sw.writeU32BE(color);
+        sw.writeI32BE(cMask);
+        sw.writeI32BE(cGroup);
+    }
 };
 
-}
+} // namespace haxball

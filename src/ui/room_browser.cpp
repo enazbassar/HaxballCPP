@@ -85,7 +85,7 @@ static const CountryEntry kDefaultCountries[] = {
 };
 
 static const char* kBrowserQuickEmojis[] = {
-    "⚽", "🔥", "👑", "🐐", "💎", "⚡", "💀", "🥶", "😎", "🎯", "🏆", "🤡"
+    "⚽", "🔥", "👑", "🐐", "💎", "⚡", "💀", "🥶", "😎", "🎯", "🏆", "⛰️"
 };
 
 static std::string toLowerAscii(const std::string& s) {
@@ -107,6 +107,7 @@ static void popBackUTF8(std::string& s) {
     }
 }
 
+// Convert styled unicode back to base plain text
 static std::string unstyleNick(const std::string& text) {
     std::string res;
     size_t i = 0;
@@ -125,6 +126,7 @@ static std::string unstyleNick(const std::string& text) {
         }
         i += step;
 
+        // Strip combining diacritical marks (e.g. electric sparks U+0300..U+036F)
         if (cp >= 0x0300 && cp <= 0x036F) continue;
 
         if (cp >= 0x1F150 && cp <= 0x1F169) res += static_cast<char>('A' + (cp - 0x1F150));
@@ -184,35 +186,35 @@ static void appendCodepointUTF8(std::string& s, uint32_t cp) {
 }
 
 static std::string applyNickStyle(const std::string& rawText, int style) {
-    if (style == 0) return rawText;
+    if (style == 0) return rawText; // 0: Plain
     std::string plain = unstyleNick(rawText);
     std::string res;
     for (char c : plain) {
-        if (style == 1) {
+        if (style == 1) { // 🅑 🅘 🅙 🅘 (Circled Black)
             if (c >= 'A' && c <= 'Z') appendCodepointUTF8(res, 0x1F150 + (c - 'A'));
             else if (c >= 'a' && c <= 'z') appendCodepointUTF8(res, 0x1F170 + (c - 'a'));
             else if (c >= '0' && c <= '9') appendCodepointUTF8(res, 0x2460 + (c - '1' >= 0 ? c - '1' : 9));
             else res.push_back(c);
-        } else if (style == 2) {
+        } else if (style == 2) { // 𝙱 𝚒 𝚓 𝚒 (Monospace)
             if (c >= 'A' && c <= 'Z') appendCodepointUTF8(res, 0x1D670 + (c - 'A'));
             else if (c >= 'a' && c <= 'z') appendCodepointUTF8(res, 0x1D68A + (c - 'a'));
             else if (c >= '0' && c <= '9') appendCodepointUTF8(res, 0x1D7F6 + (c - '0'));
             else res.push_back(c);
-        } else if (style == 3) {
+        } else if (style == 3) { // 𝐁 𝐢 𝐣 𝐢 (Bold)
             if (c >= 'A' && c <= 'Z') appendCodepointUTF8(res, 0x1D400 + (c - 'A'));
             else if (c >= 'a' && c <= 'z') appendCodepointUTF8(res, 0x1D41A + (c - 'a'));
             else if (c >= '0' && c <= '9') appendCodepointUTF8(res, 0x1D7CE + (c - '0'));
             else res.push_back(c);
-        } else if (style == 4) {
+        } else if (style == 4) { // 𝐵 𝑖 𝑗 𝑖 (Italic)
             if (c >= 'A' && c <= 'Z') appendCodepointUTF8(res, 0x1D434 + (c - 'A'));
             else if (c >= 'a' && c <= 'z') appendCodepointUTF8(res, 0x1D44E + (c - 'a'));
             else res.push_back(c);
-        } else if (style == 5) {
+        } else if (style == 5) { // 𝔹 𝕚 𝕛 𝕚 (Double-Struck)
             if (c >= 'A' && c <= 'Z') appendCodepointUTF8(res, 0x1D538 + (c - 'A'));
             else if (c >= 'a' && c <= 'z') appendCodepointUTF8(res, 0x1D552 + (c - 'a'));
             else if (c >= '0' && c <= '9') appendCodepointUTF8(res, 0x1D7D8 + (c - '0'));
             else res.push_back(c);
-        } else if (style == 6) {
+        } else if (style == 6) { // ʙ ɪ ᴊ ɪ (Small Caps)
             static const uint32_t scMap[26] = {
                 0x1D00, 0x0299, 0x1D04, 0x1D05, 0x1D07, 0x0493, 0x0262, 0x029C,
                 0x026A, 0x1D0A, 0x1D0B, 0x029F, 0x1D0D, 0x0274, 0x1D0F, 0x1D18,
@@ -222,16 +224,16 @@ static std::string applyNickStyle(const std::string& rawText, int style) {
             if (c >= 'a' && c <= 'z') appendCodepointUTF8(res, scMap[c - 'a']);
             else if (c >= 'A' && c <= 'Z') appendCodepointUTF8(res, scMap[c - 'A']);
             else res.push_back(c);
-        } else if (style == 7) {
+        } else if (style == 7) { // ⚡ Electric Spark Aura (B̰͛ḭ͛j̰͛ḭ͛)
             res.push_back(c);
-            appendCodepointUTF8(res, 0x035B);
-            appendCodepointUTF8(res, 0x0330);
-        } else if (style == 8) {
+            appendCodepointUTF8(res, 0x035B); // Combining Zigzag Above (⚡ Spark)
+            appendCodepointUTF8(res, 0x0330); // Combining Tilde Below (Arc Current)
+        } else if (style == 8) { // 𝕭𝖎𝖏𝖎 (Bold Fraktur Gothic)
             if (c >= 'A' && c <= 'Z') appendCodepointUTF8(res, 0x1D56C + (c - 'A'));
             else if (c >= 'a' && c <= 'z') appendCodepointUTF8(res, 0x1D586 + (c - 'a'));
             else if (c >= '0' && c <= '9') appendCodepointUTF8(res, 0x1D7CE + (c - '0'));
             else res.push_back(c);
-        } else if (style == 9) {
+        } else if (style == 9) { // 🅱🅸🅹🅸 (Squared Black Badge)
             if (c >= 'A' && c <= 'Z') appendCodepointUTF8(res, 0x1F170 + (c - 'A'));
             else if (c >= 'a' && c <= 'z') appendCodepointUTF8(res, 0x1F170 + (c - 'a'));
             else res.push_back(c);
@@ -257,6 +259,7 @@ bool RoomBrowser::init(SDL_Renderer* renderer, const std::string& fontPath) {
     if (!fontLarge.init(renderer, fontPath, 19.0f)) return false;
     if (!fontTitle.init(renderer, fontPath, 25.0f)) return false;
 
+    // Load persistent config
     AppConfig::get().load();
     syncConfigToUI();
 
@@ -358,13 +361,14 @@ void RoomBrowser::rebuildFilteredList() {
             }
         }
 
+        // Quick filter chips
         bool hasLdc = (normName.find("ldc") != std::string::npos);
         if (quickFilter == QuickFilter::LDC && !hasLdc) continue;
         if (quickFilter == QuickFilter::OpenOnly && r.hasPassword) continue;
         if (quickFilter == QuickFilter::HasSlots && r.players >= r.maxPlayers) continue;
 
         int score = 0;
-
+        // Prioritize LDC servers at the very top of search
         if (isLdcSearch && hasLdc) {
             score += 1000000;
             if (normName.rfind("ldc", 0) == 0 || normName.rfind("[ldc]", 0) == 0) {
@@ -376,7 +380,7 @@ void RoomBrowser::rebuildFilteredList() {
         }
 
         if (hasLdc && quickFilter != QuickFilter::LDC && !isLdcSearch) {
-            score += 500;
+            score += 500; // General bump for LDC tournaments
         }
 
         if (!r.hasPassword) score += 3000;
@@ -461,22 +465,26 @@ BrowserAction RoomBrowser::handleEvent(const SDL_Event& event, int screenW, int 
         int mx = event.button.x;
         int my = event.button.y;
 
+        // Flag Picker Modal Clicks (if active)
         if (showFlagPicker) {
             float mw = 520.0f;
             float mh = 480.0f;
             float mx0 = (screenW - mw) * 0.5f;
             float my0 = (screenH - mh) * 0.5f;
 
+            // Close button (x: mx0 + mw - 38, y: my0 + 12)
             if (mx >= mx0 + mw - 38 && mx <= mx0 + mw - 10 && my >= my0 + 10 && my <= my0 + 38) {
                 showFlagPicker = false;
                 return BrowserAction::None;
             }
 
+            // Flag search box (y: my0 + 50 .. my0 + 82)
             if (my >= my0 + 50 && my <= my0 + 82 && mx >= mx0 + 20 && mx <= mx0 + mw - 20) {
                 activeField = Field_FlagSearch;
                 return BrowserAction::None;
             }
 
+            // Country entries grid / list
             float listY = my0 + 96.0f;
             float itemH = 34.0f;
             int maxItems = static_cast<int>((mh - 150.0f) / itemH);
@@ -492,6 +500,7 @@ BrowserAction RoomBrowser::handleEvent(const SDL_Event& event, int screenW, int 
                 }
             }
 
+            // Click outside closes modal
             if (mx < mx0 || mx > mx0 + mw || my < my0 || my > my0 + mh) {
                 showFlagPicker = false;
                 return BrowserAction::None;
@@ -499,33 +508,56 @@ BrowserAction RoomBrowser::handleEvent(const SDL_Event& event, int screenW, int 
             return BrowserAction::None;
         }
 
+        // Replay Studio button (bottom-left corner)
+        if (my >= screenH - 44 && my <= screenH - 10 && mx >= 14 && mx <= 136) {
+            syncUIToConfig();
+            return BrowserAction::OpenReplayAnalyzer;
+        }
+
+        // Flat Top Navbar (y: 0 .. 54)
         if (my >= 0 && my <= 54) {
             rebindingKey = -1;
-
+            // Tabs
             if (mx >= 200 && mx <= 285) { currentTab = LauncherTab::Rooms; activeField = Field_None; return BrowserAction::None; }
             if (mx >= 295 && mx <= 370) { currentTab = LauncherTab::Auth; activeField = Field_None; return BrowserAction::None; }
             if (mx >= 380 && mx <= 475) { currentTab = LauncherTab::Settings; activeField = Field_None; return BrowserAction::None; }
             if (mx >= 485 && mx <= 590) { currentTab = LauncherTab::Shortcuts; activeField = Field_None; return BrowserAction::None; }
 
-            if (mx >= screenW - 114 && mx <= screenW - 14) {
+            // Quit / Close Client button (screenW - 48 .. screenW - 14)
+            if (mx >= screenW - 48 && mx <= screenW - 14) {
+                syncUIToConfig();
+                return BrowserAction::QuitApp;
+            }
+            // Practice Sandbox button (screenW - 156 .. screenW - 56)
+            if (mx >= screenW - 156 && mx <= screenW - 56) {
                 syncUIToConfig();
                 return BrowserAction::StartSandbox;
             }
-
-            if (mx >= screenW - 234 && mx <= screenW - 122) {
+            // Penalty Practice button (screenW - 276 .. screenW - 164)
+            if (mx >= screenW - 276 && mx <= screenW - 164) {
                 syncUIToConfig();
                 return BrowserAction::StartPenaltyPractice;
             }
-
-            if (mx >= screenW - 324 && mx <= screenW - 242) {
+            // Corner Practice button (screenW - 380 .. screenW - 284)
+            if (mx >= screenW - 380 && mx <= screenW - 284) {
+                syncUIToConfig();
+                return BrowserAction::StartCornerPractice;
+            }
+            // Local 2.5D Real Soccer button (screenW - 484 .. screenW - 388)
+            if (mx >= screenW - 484 && mx <= screenW - 388) {
+                syncUIToConfig();
+                return BrowserAction::StartLocal25D;
+            }
+            // Flag button (screenW - 574 .. screenW - 492)
+            if (mx >= screenW - 574 && mx <= screenW - 492) {
                 showFlagPicker = true;
                 flagSearchInput.clear();
                 rebuildFilteredCountries();
                 activeField = Field_FlagSearch;
                 return BrowserAction::None;
             }
-
-            if (mx >= screenW - 370 && mx <= screenW - 332) {
+            // Avatar box (screenW - 620 .. screenW - 582): click toggles next emoji or sets active
+            if (mx >= screenW - 620 && mx <= screenW - 582) {
                 int nextIdx = 0;
                 for (int i = 0; i < 12; ++i) {
                     if (playerAvatarInput == kBrowserQuickEmojis[i]) {
@@ -537,24 +569,25 @@ BrowserAction RoomBrowser::handleEvent(const SDL_Event& event, int screenW, int 
                 syncUIToConfig();
                 return BrowserAction::None;
             }
-
-            if (mx >= screenW - 508 && mx <= screenW - 378) {
+            // Nick field (screenW - 758 .. screenW - 628)
+            if (mx >= screenW - 758 && mx <= screenW - 628) {
                 activeField = Field_Name;
                 return BrowserAction::None;
             }
-
-            if (mx >= screenW - 588 && mx <= screenW - 554) {
+            // Font Style Button (screenW - 838 .. screenW - 804)
+            if (mx >= screenW - 838 && mx <= screenW - 804) {
                 cycleNameStyle();
                 return BrowserAction::None;
             }
         }
 
+        // ================= TAB: ROOMS =================
         if (currentTab == LauncherTab::Rooms) {
-
+            // Search & Filters Toolbar (y: 66 .. 100)
             if (my >= 66 && my <= 100) {
-
+                // Search box (x: 24..300)
                 if (mx >= 24 && mx <= 300) {
-
+                    // Check clear button (x: 275..295)
                     if (!searchQueryInput.empty() && mx >= 275) {
                         searchQueryInput.clear();
                         std::lock_guard<std::mutex> lock(roomsMutex);
@@ -565,27 +598,28 @@ BrowserAction RoomBrowser::handleEvent(const SDL_Event& event, int screenW, int 
                     return BrowserAction::None;
                 }
 
+                // Filter Chip: All (x: 310..365)
                 if (mx >= 310 && mx <= 365) {
                     quickFilter = QuickFilter::All;
                     std::lock_guard<std::mutex> lock(roomsMutex);
                     rebuildFilteredList();
                     return BrowserAction::None;
                 }
-
+                // Filter Chip: LDC Only (x: 375..465)
                 if (mx >= 375 && mx <= 465) {
                     quickFilter = (quickFilter == QuickFilter::LDC) ? QuickFilter::All : QuickFilter::LDC;
                     std::lock_guard<std::mutex> lock(roomsMutex);
                     rebuildFilteredList();
                     return BrowserAction::None;
                 }
-
+                // Filter Chip: Open Only (x: 475..565)
                 if (mx >= 475 && mx <= 565) {
                     quickFilter = (quickFilter == QuickFilter::OpenOnly) ? QuickFilter::All : QuickFilter::OpenOnly;
                     std::lock_guard<std::mutex> lock(roomsMutex);
                     rebuildFilteredList();
                     return BrowserAction::None;
                 }
-
+                // Filter Chip: Has Slots (x: 575..665)
                 if (mx >= 575 && mx <= 665) {
                     quickFilter = (quickFilter == QuickFilter::HasSlots) ? QuickFilter::All : QuickFilter::HasSlots;
                     std::lock_guard<std::mutex> lock(roomsMutex);
@@ -593,32 +627,34 @@ BrowserAction RoomBrowser::handleEvent(const SDL_Event& event, int screenW, int 
                     return BrowserAction::None;
                 }
 
+                // Refresh Button (x: screenW - 120 .. screenW - 24)
                 if (mx >= screenW - 120 && mx <= screenW - 24) {
                     refresh();
                     return BrowserAction::RefreshRooms;
                 }
             }
 
+            // Bottom Action Bar (y: screenH - 58 .. screenH - 18)
             int botY = screenH - 58;
             if (my >= botY - 4 && my <= botY + 44) {
-
+                // Direct ID Input (x: 85 .. 295)
                 if (mx >= 85 && mx <= 295) {
                     activeField = Field_DirectId;
                     return BrowserAction::None;
                 }
-
+                // Password Input (x: 350 .. 480)
                 if (mx >= 350 && mx <= 480) {
                     activeField = Field_Password;
                     return BrowserAction::None;
                 }
-
+                // Join ID Button (x: 495 .. 615)
                 if (mx >= 495 && mx <= 615) {
                     if (!directIdInput.empty()) {
                         syncUIToConfig();
                         return BrowserAction::JoinDirectId;
                     }
                 }
-
+                // Join Selected Room Button (x: screenW - 195 .. screenW - 30)
                 if (mx >= screenW - 195 && mx <= screenW - 30) {
                     if (selectedIndex >= 0) {
                         syncUIToConfig();
@@ -627,6 +663,7 @@ BrowserAction RoomBrowser::handleEvent(const SDL_Event& event, int screenW, int 
                 }
             }
 
+            // Room Table Selection
             float tableTop = 106.0f;
             float rowHeight = 36.0f;
             float tableBottom = screenH - 70.0f;
@@ -648,13 +685,15 @@ BrowserAction RoomBrowser::handleEvent(const SDL_Event& event, int screenW, int 
             }
         }
 
+        // ================= TAB: AUTH =================
         else if (currentTab == LauncherTab::Auth) {
             auto& cfg = AppConfig::get();
             float cardY = 72.0f;
             float addY = 205.0f;
 
+            // Active key copy & show buttons (cardY + 16 .. cardY + 48)
             if (my >= cardY + 16.0f && my <= cardY + 48.0f) {
-
+                // Copy Public ID Button (x: screenW - 410 .. screenW - 275)
                 if (mx >= screenW - 410.0f && mx <= screenW - 275.0f) {
                     std::string key = cfg.getActiveAuthKey();
                     std::string pubId = "";
@@ -669,26 +708,27 @@ BrowserAction RoomBrowser::handleEvent(const SDL_Event& event, int screenW, int 
                     }
                     return BrowserAction::None;
                 }
-
+                // Copy Private Key Button (x: screenW - 265 .. screenW - 145)
                 if (mx >= screenW - 265.0f && mx <= screenW - 145.0f) {
                     SDL_SetClipboardText(cfg.getActiveAuthKey().c_str());
                     showToast("Copied Full Private Key (idkey.*) to clipboard!");
                     return BrowserAction::None;
                 }
-
+                // Toggle Show/Hide Full Key Button (x: screenW - 135 .. screenW - 35)
                 if (mx >= screenW - 135.0f && mx <= screenW - 35.0f) {
                     showFullActiveKey = !showFullActiveKey;
                     return BrowserAction::None;
                 }
             }
 
+            // Add/Import section (addY .. addY + 104.0f)
             if (my >= addY && my <= addY + 104.0f) {
-
+                // Key Label Input (x: 130..310, y: addY + 34 .. addY + 62)
                 if (my >= addY + 34.0f && my <= addY + 62.0f && mx >= 130.0f && mx <= 310.0f) {
                     activeField = Field_NewKeyLabel;
                     return BrowserAction::None;
                 }
-
+                // Add / Import Button (x: screenW - 420 .. screenW - 240, y: addY + 32 .. addY + 62)
                 if (my >= addY + 32.0f && my <= addY + 62.0f && mx >= screenW - 420.0f && mx <= screenW - 240.0f) {
                     if (cfg.addAuthKey(newKeyLabelInput, newKeyStringInput)) {
                         newKeyLabelInput.clear();
@@ -699,19 +739,19 @@ BrowserAction RoomBrowser::handleEvent(const SDL_Event& event, int screenW, int 
                     }
                     return BrowserAction::None;
                 }
-
+                // Generate Fresh Key Button (x: screenW - 225 .. screenW - 30, y: addY + 32 .. addY + 62)
                 if (my >= addY + 32.0f && my <= addY + 62.0f && mx >= screenW - 225.0f && mx <= screenW - 30.0f) {
                     cfg.generateNewAuthKey(newKeyLabelInput);
                     newKeyLabelInput.clear();
                     showToast("Generated new cryptographic ECDSA key!");
                     return BrowserAction::None;
                 }
-
+                // Key String Input (x: 130 .. screenW - 240, y: addY + 68 .. addY + 96)
                 if (my >= addY + 68.0f && my <= addY + 96.0f && mx >= 130.0f && mx <= screenW - 240.0f) {
                     activeField = Field_NewKeyString;
                     return BrowserAction::None;
                 }
-
+                // Paste Clipboard Button (x: screenW - 225 .. screenW - 30, y: addY + 68 .. addY + 96)
                 if (my >= addY + 68.0f && my <= addY + 96.0f && mx >= screenW - 225.0f && mx <= screenW - 30.0f) {
                     char* clip = SDL_GetClipboardText();
                     if (clip) {
@@ -723,6 +763,7 @@ BrowserAction RoomBrowser::handleEvent(const SDL_Event& event, int screenW, int 
                 }
             }
 
+            // Saved Profiles Table Rows (listY: 322, profY: 358)
             float listY = 322.0f;
             float profY = listY + 36.0f;
             float profH = 42.0f;
@@ -734,19 +775,19 @@ BrowserAction RoomBrowser::handleEvent(const SDL_Event& event, int screenW, int 
                 float ry = profY + i * profH;
 
                 if (my >= ry && my <= ry + 36.0f) {
-
+                    // Activate Button (x: screenW - 340 .. screenW - 190)
                     if (mx >= screenW - 340.0f && mx <= screenW - 190.0f) {
                         cfg.setActiveAuth(p.id);
                         showToast("Active key set to: " + p.label);
                         return BrowserAction::None;
                     }
-
+                    // Copy Button (x: screenW - 180 .. screenW - 100)
                     if (mx >= screenW - 180.0f && mx <= screenW - 100.0f) {
                         SDL_SetClipboardText(p.key.c_str());
                         showToast("Copied " + p.label + " to clipboard!");
                         return BrowserAction::None;
                     }
-
+                    // Delete Button (x: screenW - 90 .. screenW - 30)
                     if (mx >= screenW - 90.0f && mx <= screenW - 30.0f && cfg.authProfiles.size() > 1) {
                         cfg.deleteAuthKey(p.id);
                         showToast("Deleted auth profile.");
@@ -756,21 +797,24 @@ BrowserAction RoomBrowser::handleEvent(const SDL_Event& event, int screenW, int 
             }
         }
 
+        // ================= TAB: SETTINGS =================
         else if (currentTab == LauncherTab::Settings) {
             auto& cfg = AppConfig::get();
             float setTop = 72.0f;
             float colW = (screenW - 68.0f) / 3.0f;
 
+            // Column 1: Netcode & Prediction (x: 24..24+colW)
             float col1X = 24.0f;
             float sX = col1X + 16.0f;
             float sW = colW - 32.0f;
 
+            // Extrapolation Slider (y: setTop + 54 .. setTop + 84)
             if (my >= setTop + 54.0f && my <= setTop + 84.0f && mx >= sX && mx <= sX + sW) {
                 draggingSlider = 0;
                 cfg.extrapolationMs = static_cast<int>(std::clamp((mx - sX) / sW, 0.0f, 1.0f) * 150.0f);
                 return BrowserAction::SettingsChanged;
             }
-
+            // Last-Input Priority (SOCD) toggle (y: setTop + 90 .. setTop + 120)
             if (my >= setTop + 90.0f && my <= setTop + 120.0f && mx >= sX && mx <= col1X + colW - 10.0f) {
                 cfg.socdLastInputPriority = !cfg.socdLastInputPriority;
                 cfg.save();
@@ -780,7 +824,7 @@ BrowserAction RoomBrowser::handleEvent(const SDL_Event& event, int screenW, int 
 
             float curSliderY = setTop + 124.0f;
             if (cfg.socdLastInputPriority) {
-
+                // SOCD Transition Delay slider (0 .. 4 ticks)
                 if (my >= curSliderY && my <= curSliderY + 30.0f && mx >= sX && mx <= sX + sW) {
                     float r = std::clamp((mx - sX) / sW, 0.0f, 1.0f);
                     cfg.socdDelayTicks = static_cast<int>(std::round(r * 4.0f));
@@ -789,6 +833,7 @@ BrowserAction RoomBrowser::handleEvent(const SDL_Event& event, int screenW, int 
                 curSliderY += 40.0f;
             }
 
+            // Anti-fake toggle
             if (my >= curSliderY && my <= curSliderY + 30.0f && mx >= sX && mx <= col1X + colW - 10.0f) {
                 cfg.antiFakeShot = !cfg.antiFakeShot;
                 cfg.save();
@@ -797,6 +842,7 @@ BrowserAction RoomBrowser::handleEvent(const SDL_Event& event, int screenW, int 
             }
             curSliderY += 34.0f;
 
+            // Auto-Fake Shot Toggle
             if (my >= curSliderY && my <= curSliderY + 30.0f && mx >= sX && mx <= col1X + colW - 10.0f) {
                 cfg.autoFakeShot = !cfg.autoFakeShot;
                 cfg.save();
@@ -806,7 +852,7 @@ BrowserAction RoomBrowser::handleEvent(const SDL_Event& event, int screenW, int 
             curSliderY += 34.0f;
 
             if (cfg.autoFakeShot) {
-
+                // Fake shot cooldown slider
                 if (my >= curSliderY && my <= curSliderY + 30.0f && mx >= sX && mx <= sX + sW) {
                     draggingSlider = 1;
                     cfg.fakeShotIntervalMs = 50 + static_cast<int>(std::clamp((mx - sX) / sW, 0.0f, 1.0f) * 950.0f);
@@ -815,6 +861,7 @@ BrowserAction RoomBrowser::handleEvent(const SDL_Event& event, int screenW, int 
                 curSliderY += 40.0f;
             }
 
+            // Real shot cadence slider
             if (my >= curSliderY && my <= curSliderY + 30.0f && mx >= sX && mx <= sX + sW) {
                 draggingSlider = 2;
                 float r = std::clamp((mx - sX) / sW, 0.0f, 1.0f);
@@ -824,6 +871,7 @@ BrowserAction RoomBrowser::handleEvent(const SDL_Event& event, int screenW, int 
             }
             curSliderY += 40.0f;
 
+            // Hold 'M' Slow Movement Rate Slider
             if (my >= curSliderY && my <= curSliderY + 30.0f && mx >= sX && mx <= sX + sW) {
                 draggingSlider = 3;
                 cfg.slowSpeedPercent = 10 + static_cast<int>(std::clamp((mx - sX) / sW, 0.0f, 1.0f) * 80.0f);
@@ -831,6 +879,7 @@ BrowserAction RoomBrowser::handleEvent(const SDL_Event& event, int screenW, int 
             }
             curSliderY += 40.0f;
 
+            // First-Touch Trap Cushion toggle
             if (my >= curSliderY && my <= curSliderY + 30.0f && mx >= sX && mx <= col1X + colW - 10.0f) {
                 cfg.firstTouchCushionEnabled = !cfg.firstTouchCushionEnabled;
                 cfg.save();
@@ -839,6 +888,7 @@ BrowserAction RoomBrowser::handleEvent(const SDL_Event& event, int screenW, int 
             }
             curSliderY += 34.0f;
 
+            // Fast-Fake Oscillator [P] toggle
             if (my >= curSliderY && my <= curSliderY + 30.0f && mx >= sX && mx <= col1X + colW - 10.0f) {
                 cfg.fastFakeEnabled = !cfg.fastFakeEnabled;
                 cfg.save();
@@ -847,6 +897,7 @@ BrowserAction RoomBrowser::handleEvent(const SDL_Event& event, int screenW, int 
             }
             curSliderY += 34.0f;
 
+            // Fast-Fake Speed [P] slider
             if (cfg.fastFakeEnabled && my >= curSliderY && my <= curSliderY + 30.0f && mx >= sX && mx <= sX + sW) {
                 float r = std::clamp((mx - sX) / sW, 0.0f, 1.0f);
                 cfg.fastFakeSpeedTicks = 1 + static_cast<int>(std::round(r * 9.0f));
@@ -854,15 +905,16 @@ BrowserAction RoomBrowser::handleEvent(const SDL_Event& event, int screenW, int 
                 return BrowserAction::SettingsChanged;
             }
 
+            // Column 2: Graphics (x: col1X + colW + 10 .. col1X + 2*colW + 10)
             float col2X = col1X + colW + 10.0f;
-
+            // VSync toggle (y: setTop + 54 .. setTop + 84)
             if (my >= setTop + 54.0f && my <= setTop + 84.0f && mx >= col2X + 16.0f && mx <= col2X + colW - 10.0f) {
                 cfg.vsync = !cfg.vsync;
                 cfg.save();
                 showToast(cfg.vsync ? "VSync: ON" : "VSync: OFF (Low Latency)");
                 return BrowserAction::SettingsChanged;
             }
-
+            // FPS Caps (y: setTop + 115 .. setTop + 145)
             if (my >= setTop + 115.0f && my <= setTop + 145.0f && mx >= col2X + 16.0f && mx <= col2X + colW - 16.0f) {
                 int caps[] = {60, 120, 144, 240, 500};
                 float chipW = (colW - 32.0f) / 5.0f;
@@ -874,7 +926,7 @@ BrowserAction RoomBrowser::handleEvent(const SDL_Event& event, int screenW, int 
                     return BrowserAction::SettingsChanged;
                 }
             }
-
+            // Ball Trails (y: setTop + 175 .. setTop + 205)
             if (my >= setTop + 175.0f && my <= setTop + 205.0f && mx >= col2X + 16.0f && mx <= col2X + colW - 16.0f) {
                 float chipW = (colW - 32.0f) / 6.0f;
                 int tIdx = static_cast<int>((mx - (col2X + 16.0f)) / chipW);
@@ -885,7 +937,7 @@ BrowserAction RoomBrowser::handleEvent(const SDL_Event& event, int screenW, int 
                     return BrowserAction::SettingsChanged;
                 }
             }
-
+            // Pitch Themes (y: setTop + 235 .. setTop + 300)
             if (my >= setTop + 235.0f && my <= setTop + 300.0f && mx >= col2X + 16.0f && mx <= col2X + colW - 16.0f) {
                 float thW = (colW - 32.0f) / 3.0f;
                 int col = static_cast<int>((mx - (col2X + 16.0f)) / thW);
@@ -899,6 +951,7 @@ BrowserAction RoomBrowser::handleEvent(const SDL_Event& event, int screenW, int 
                 }
             }
 
+            // Column 3: Audio & Controls (x: col2X + colW + 10)
             float col3X = col2X + colW + 10.0f;
             if (mx >= col3X + 16.0f && mx <= col3X + colW - 10.0f) {
                 if (my >= setTop + 54.0f && my <= setTop + 84.0f) {
@@ -924,6 +977,7 @@ BrowserAction RoomBrowser::handleEvent(const SDL_Event& event, int screenW, int 
                 }
             }
 
+            // Reset Defaults Button (y: screenH - 65 .. screenH - 33, x: screenW - 240 .. screenW - 40)
             if (my >= screenH - 65 && my <= screenH - 33 && mx >= screenW - 240 && mx <= screenW - 40) {
                 cfg.extrapolationMs = 0;
                 cfg.antiFakeShot = true;
@@ -956,18 +1010,18 @@ BrowserAction RoomBrowser::handleEvent(const SDL_Event& event, int screenW, int 
             }
         }
         else if (currentTab == LauncherTab::Shortcuts) {
-            float startY = 72.0f + 72.0f;
+            float startY = 72.0f + 72.0f; // 144.0f
             float rowH = 46.0f;
             auto& cfg = AppConfig::get();
             for (int i = 0; i < 6; ++i) {
                 float ry = startY + i * rowH;
-
+                // Click on key button (screenW - 200 .. screenW - 90)
                 if (my >= ry && my <= ry + 38.0f && mx >= screenW - 200 && mx <= screenW - 90) {
                     rebindingKey = i;
                     showToast("Press any key to bind, or Escape to cancel...");
                     return BrowserAction::None;
                 }
-
+                // Click on remove button (screenW - 82 .. screenW - 44)
                 if (my >= ry && my <= ry + 38.0f && mx >= screenW - 82 && mx <= screenW - 44) {
                     if (i == 0) cfg.keySlide = 0;
                     else if (i == 1) cfg.keySprint = 0;
@@ -980,7 +1034,7 @@ BrowserAction RoomBrowser::handleEvent(const SDL_Event& event, int screenW, int 
                     return BrowserAction::SettingsChanged;
                 }
             }
-
+            // Reset hotkeys button
             if (my >= screenH - 75 && my <= screenH - 35 && mx >= screenW - 240 && mx <= screenW - 40) {
                 auto& cfg = AppConfig::get();
                 cfg.keySlide = SDLK_c;
@@ -1039,6 +1093,7 @@ BrowserAction RoomBrowser::handleEvent(const SDL_Event& event, int screenW, int 
     } else if (event.type == SDL_KEYDOWN) {
         bool ctrlOrCmd = (SDL_GetModState() & (KMOD_CTRL | KMOD_GUI)) != 0;
 
+        // Clipboard Paste support (Ctrl+V / Cmd+V)
         if (ctrlOrCmd && event.key.keysym.sym == SDLK_v) {
             if (SDL_HasClipboardText()) {
                 char* clip = SDL_GetClipboardText();
@@ -1142,12 +1197,14 @@ BrowserAction RoomBrowser::handleEvent(const SDL_Event& event, int screenW, int 
     return BrowserAction::None;
 }
 
-void RoomBrowser::renderHeader(SDL_Renderer* renderer, int screenW, int) {
-
+void RoomBrowser::renderHeader(SDL_Renderer* renderer, int screenW, int screenH) {
+    // Clean Flat Navbar across the top
     GameRenderer::drawRoundedRect(renderer, 0.0f, 0.0f, (float)screenW, 54.0f, 0.0f, {13, 17, 24, 255}, {30, 38, 52, 255}, 1.0f);
 
+    // Title: HAXBALL C++ (flat cyan)
     fontTitle.drawText(renderer, "HAXBALL C++", 24.0f, 13.0f, {56, 189, 248, 255});
 
+    // Navigation Tabs (Flat modern underline style)
     auto drawTab = [&](const std::string& name, float x, float w, LauncherTab tab) {
         bool sel = (currentTab == tab);
         if (sel) {
@@ -1164,20 +1221,43 @@ void RoomBrowser::renderHeader(SDL_Renderer* renderer, int screenW, int) {
     drawTab("SETTINGS", 380.0f, 95.0f, LauncherTab::Settings);
     drawTab("SHORTCUTS", 485.0f, 105.0f, LauncherTab::Shortcuts);
 
+    // Top Right Player Profile Elements (clean, uncluttered single row)
     float curR = (float)screenW - 14.0f;
+    // Close / Quit Client Button (Red)
+    curR -= 34.0f;
+    GameRenderer::drawRoundedRect(renderer, curR, 10.0f, 34.0f, 34.0f, 4.0f, {145, 28, 34, 255}, {239, 68, 68, 220}, 1.0f);
+    fontSmall.drawText(renderer, "✕", curR + 17.0f, 19.0f, {255, 255, 255, 255}, TextAlign::Center);
 
-    curR -= 100.0f;
+    // Replay Studio button (clean bottom-left corner, never overlaps header)
+    GameRenderer::drawRoundedRect(renderer, 14.0f, screenH - 44.0f, 122.0f, 32.0f, 5.0f, {136, 24, 62, 255}, {244, 63, 94, 230}, 1.0f);
+    fontSmall.drawText(renderer, "🎬 Replays", 75.0f, screenH - 35.0f, {255, 255, 255, 255}, TextAlign::Center);
+
+    // Practice Sandbox Button (Flat emerald)
+    curR -= 108.0f;
     GameRenderer::drawRoundedRect(renderer, curR, 10.0f, 100.0f, 34.0f, 4.0f, {16, 88, 48, 255}, {34, 197, 94, 200}, 1.0f);
     fontSmall.drawText(renderer, "▶ Practice", curR + 50.0f, 19.0f, {255, 255, 255, 255}, TextAlign::Center);
 
+    // Penalty Practice Button (Flat indigo/sky, right next to Practice)
     curR -= 120.0f;
     GameRenderer::drawRoundedRect(renderer, curR, 10.0f, 112.0f, 34.0f, 4.0f, {30, 58, 115, 255}, {56, 189, 248, 220}, 1.0f);
     fontSmall.drawText(renderer, "🥅 Penalties", curR + 56.0f, 19.0f, {255, 255, 255, 255}, TextAlign::Center);
 
+    // Corner Practice Button (Flat amber/violet, right next to Penalties)
+    curR -= 104.0f;
+    GameRenderer::drawRoundedRect(renderer, curR, 10.0f, 96.0f, 34.0f, 4.0f, {92, 46, 16, 255}, {251, 146, 60, 220}, 1.0f);
+    fontSmall.drawText(renderer, "🚩 Corners", curR + 48.0f, 19.0f, {255, 255, 255, 255}, TextAlign::Center);
+
+    // Local 2.5D Real Soccer Button (Vibrant teal/purple, offline sandbox!)
+    curR -= 104.0f;
+    GameRenderer::drawRoundedRect(renderer, curR, 10.0f, 96.0f, 34.0f, 4.0f, {48, 28, 92, 255}, {167, 139, 250, 230}, 1.0f);
+    fontSmall.drawText(renderer, "⚽ 2.5D RS", curR + 48.0f, 19.0f, {255, 255, 255, 255}, TextAlign::Center);
+
+    // Flag button
     curR -= 90.0f;
     GameRenderer::drawRoundedRect(renderer, curR, 10.0f, 82.0f, 34.0f, 4.0f, {20, 27, 38, 255}, {40, 52, 72, 200}, 1.0f);
     fontSmall.drawText(renderer, "[" + playerFlagInput + "] Flag ▼", curR + 41.0f, 19.0f, {200, 215, 235, 255}, TextAlign::Center);
 
+    // Avatar button (click cycles through quick emojis)
     curR -= 46.0f;
     bool activeAv = (activeField == Field_Avatar);
     GameRenderer::drawRoundedRect(renderer, curR, 10.0f, 38.0f, 34.0f, 4.0f,
@@ -1186,6 +1266,7 @@ void RoomBrowser::renderHeader(SDL_Renderer* renderer, int screenW, int) {
                                   activeAv ? 1.5f : 1.0f);
     font.drawText(renderer, playerAvatarInput, curR + 19.0f, 18.0f, {255, 255, 255, 255}, TextAlign::Center);
 
+    // Nick input
     curR -= 138.0f;
     bool activeNick = (activeField == Field_Name);
     GameRenderer::drawRoundedRect(renderer, curR, 10.0f, 130.0f, 34.0f, 4.0f,
@@ -1195,6 +1276,7 @@ void RoomBrowser::renderHeader(SDL_Renderer* renderer, int screenW, int) {
     fontSmall.drawText(renderer, playerNameInput + (activeNick ? "_" : ""), curR + 10.0f, 19.0f, {255, 255, 255, 255});
     fontSmall.drawText(renderer, "Nick:", curR - 38.0f, 20.0f, {120, 140, 165, 255});
 
+    // Font Style Switcher Button (𝒻)
     curR -= 80.0f;
     GameRenderer::drawRoundedRect(renderer, curR, 10.0f, 34.0f, 34.0f, 4.0f,
                                   {20, 27, 38, 255},
@@ -1203,12 +1285,13 @@ void RoomBrowser::renderHeader(SDL_Renderer* renderer, int screenW, int) {
 }
 
 void RoomBrowser::renderProfileBar(SDL_Renderer*, int, int) {
-
+    // Merged cleanly into flat top navbar to eliminate clutter!
 }
 
 void RoomBrowser::renderRoomsTab(SDL_Renderer* renderer, int screenW, int screenH) {
     float tbY = 66.0f;
 
+    // Search Box
     bool activeSearch = (activeField == Field_Search);
     GameRenderer::drawRoundedRect(renderer, 24.0f, tbY, 276.0f, 32.0f, 5.0f, {12, 16, 24, 255},
                                   activeSearch ? SDL_Color{56, 189, 248, 255} : SDL_Color{50, 64, 88, 200},
@@ -1221,6 +1304,7 @@ void RoomBrowser::renderRoomsTab(SDL_Renderer* renderer, int screenW, int screen
         fontSmall.drawText(renderer, "✕", 284.0f, tbY + 9.0f, {180, 200, 220, 255});
     }
 
+    // Quick Filter Chips
     auto drawChip = [&](const std::string& name, float cx, float cw, bool sel) {
         SDL_Color bg = sel ? SDL_Color{37, 99, 235, 255} : SDL_Color{20, 28, 42, 220};
         SDL_Color br = sel ? SDL_Color{147, 197, 253, 240} : SDL_Color{48, 62, 86, 180};
@@ -1235,13 +1319,16 @@ void RoomBrowser::renderRoomsTab(SDL_Renderer* renderer, int screenW, int screen
     drawChip("Open Only", 475.0f, 90.0f, quickFilter == QuickFilter::OpenOnly);
     drawChip("Has Slots", 575.0f, 90.0f, quickFilter == QuickFilter::HasSlots);
 
+    // Refresh Button
     GameRenderer::drawRoundedRect(renderer, screenW - 120.0f, tbY, 96.0f, 32.0f, 5.0f, {30, 42, 60, 240}, {60, 85, 125, 220}, 1.2f);
     fontSmall.drawTextShadow(renderer, "⟳ Refresh", screenW - 72.0f, tbY + 9.0f, {220, 235, 255, 255}, TextAlign::Center);
 
+    // Room Table Container
     float tableTop = 106.0f;
     float tableH = screenH - 176.0f;
     GameRenderer::drawRoundedRect(renderer, 16.0f, tableTop, screenW - 32.0f, tableH, 8.0f, {15, 20, 30, 240}, {38, 50, 72, 220}, 1.2f);
 
+    // Table Column Headers
     GameRenderer::drawRoundedRect(renderer, 20.0f, tableTop + 4.0f, screenW - 40.0f, 30.0f, 5.0f, {11, 15, 23, 255});
     fontSmall.drawText(renderer, "Flag", 36.0f, tableTop + 11.0f, {125, 145, 175, 255});
     fontSmall.drawText(renderer, "Room Name", 105.0f, tableTop + 11.0f, {125, 145, 175, 255});
@@ -1267,9 +1354,11 @@ void RoomBrowser::renderRoomsTab(SDL_Renderer* renderer, int screenW, int screen
 
             GameRenderer::drawRoundedRect(renderer, 22.0f, rowY, screenW - 44.0f, rowHeight - 2.0f, 4.0f, rowCol, borderCol, isSel ? 1.4f : 0.0f);
 
+            // Flag Pill
             GameRenderer::drawRoundedRect(renderer, 32.0f, rowY + 6.0f, 42.0f, 22.0f, 3.5f, {26, 38, 56, 240}, {50, 70, 100, 180}, 1.0f);
             fontSmall.drawText(renderer, r.flag, 53.0f, rowY + 10.0f, {220, 235, 255, 255}, TextAlign::Center);
 
+            // Room Name with LDC detection
             std::string lowerName = toLowerAscii(r.name);
             bool isLdc = (lowerName.find("ldc") != std::string::npos);
             if (isLdc) {
@@ -1281,10 +1370,12 @@ void RoomBrowser::renderRoomsTab(SDL_Renderer* renderer, int screenW, int screen
             font.drawTextShadow(renderer, r.name, textX, rowY + 9.0f, {245, 248, 255, 255}, TextAlign::Left, 0.92f);
             fontSmall.drawText(renderer, r.id, screenW - 350.0f, rowY + 10.0f, {135, 160, 190, 240});
 
+            // Player Count Badge
             std::string pCount = std::to_string(r.players) + " / " + std::to_string(r.maxPlayers);
             SDL_Color pCol = (r.players >= r.maxPlayers) ? SDL_Color{239, 68, 68, 255} : (r.players > 0 ? SDL_Color{34, 197, 94, 255} : SDL_Color{148, 163, 184, 255});
             fontSmall.drawTextShadow(renderer, pCount, screenW - 190.0f, rowY + 10.0f, pCol);
 
+            // Access Badge
             if (r.hasPassword) {
                 GameRenderer::drawRoundedRect(renderer, screenW - 95.0f, rowY + 7.0f, 54.0f, 20.0f, 3.0f, {120, 53, 15, 220}, {245, 158, 11, 200}, 1.0f);
                 fontSmall.drawText(renderer, "🔒 PASS", screenW - 68.0f, rowY + 10.0f, {254, 240, 138, 255}, TextAlign::Center);
@@ -1297,6 +1388,7 @@ void RoomBrowser::renderRoomsTab(SDL_Renderer* renderer, int screenW, int screen
         }
     }
 
+    // Bottom Action Bar
     float botY = screenH - 58.0f;
     GameRenderer::drawRoundedRect(renderer, 16.0f, botY - 4.0f, screenW - 32.0f, 48.0f, 8.0f, {18, 24, 34, 255}, {42, 56, 80, 220}, 1.2f);
 
@@ -1312,9 +1404,11 @@ void RoomBrowser::renderRoomsTab(SDL_Renderer* renderer, int screenW, int screen
     drawInputField("Direct ID:", 26.0f, 85.0f, 210.0f, directIdInput, Field_DirectId);
     drawInputField("Pass:", 310.0f, 350.0f, 130.0f, passwordInput, Field_Password);
 
+    // Join by ID Button
     GameRenderer::drawRoundedRect(renderer, 495.0f, botY + 3.0f, 120.0f, 32.0f, 5.0f, {30, 64, 120, 255}, {59, 130, 246, 220}, 1.2f);
     fontSmall.drawTextShadow(renderer, "Join ID", 555.0f, botY + 11.0f, {255, 255, 255, 255}, TextAlign::Center);
 
+    // Join Selected Room Button
     bool canJoin = (selectedIndex >= 0 && selectedIndex < (int)filteredRooms.size());
     SDL_Color joinBg = canJoin ? SDL_Color{2, 132, 199, 255} : SDL_Color{30, 41, 59, 255};
     SDL_Color joinBorder = canJoin ? SDL_Color{56, 189, 248, 220} : SDL_Color{51, 65, 85, 180};
@@ -1325,12 +1419,14 @@ void RoomBrowser::renderRoomsTab(SDL_Renderer* renderer, int screenW, int screen
 void RoomBrowser::renderAuthTab(SDL_Renderer* renderer, int screenW, int screenH) {
     auto& cfg = AppConfig::get();
 
+    // 1. Active Key Card (Top)
     float cardY = 72.0f;
     GameRenderer::drawRoundedRect(renderer, 24.0f, cardY, screenW - 48.0f, 120.0f, 4.0f, {18, 24, 34, 255}, {36, 48, 68, 255}, 1.0f);
 
     fontLarge.drawTextShadow(renderer, "✔ Active Identity Profile: " + cfg.getActiveAuthLabel(), 40.0f, cardY + 14.0f, {56, 189, 248, 255});
     std::string key = cfg.getActiveAuthKey();
 
+    // Parse out Public ID (the X coordinate of ECDSA key)
     std::string pubId = "N/A";
     size_t p1 = key.find('.');
     if (p1 != std::string::npos) {
@@ -1340,25 +1436,32 @@ void RoomBrowser::renderAuthTab(SDL_Renderer* renderer, int screenW, int screenH
         }
     }
 
+    // Line 1: Public ID (Rooms check this - totally safe to share)
     fontSmall.drawText(renderer, "Public ID (Shareable): " + pubId, 40.0f, cardY + 44.0f, {134, 239, 172, 255});
 
+    // Line 2: Private Key (Never share with anyone!)
     std::string dispKey = showFullActiveKey ? key : (key.substr(0, 24) + " ... " + key.substr(std::max(0, (int)key.size() - 16)));
     fontSmall.drawText(renderer, "Private Key (Secret):  " + dispKey, 40.0f, cardY + 68.0f, {251, 146, 60, 255});
     fontSmall.drawText(renderer, "Saved locally in haxball_config.json. Never share your Private Key with anyone.", 40.0f, cardY + 92.0f, {120, 145, 175, 220});
 
+    // Copy Public ID Button
     GameRenderer::drawRoundedRect(renderer, screenW - 410.0f, cardY + 16.0f, 135.0f, 32.0f, 5.0f, {20, 83, 45, 255}, {34, 197, 94, 220}, 1.2f);
     fontSmall.drawTextShadow(renderer, "📋 Copy Public ID", screenW - 342.5f, cardY + 24.0f, {255, 255, 255, 255}, TextAlign::Center);
 
+    // Copy Private Key Button
     GameRenderer::drawRoundedRect(renderer, screenW - 265.0f, cardY + 16.0f, 120.0f, 32.0f, 5.0f, {30, 64, 120, 255}, {59, 130, 246, 220}, 1.2f);
     fontSmall.drawTextShadow(renderer, "📋 Copy Key", screenW - 205.0f, cardY + 24.0f, {255, 255, 255, 255}, TextAlign::Center);
 
+    // Toggle Show/Hide Full Key Button
     GameRenderer::drawRoundedRect(renderer, screenW - 135.0f, cardY + 16.0f, 100.0f, 32.0f, 5.0f, {26, 36, 52, 255}, {60, 80, 115, 200}, 1.0f);
     fontSmall.drawText(renderer, showFullActiveKey ? "👁️ Hide" : "👁️ Show", screenW - 85.0f, cardY + 24.0f, {200, 220, 245, 255}, TextAlign::Center);
 
+    // 2. Add / Import Key Card (Middle)
     float addY = 205.0f;
     GameRenderer::drawRoundedRect(renderer, 24.0f, addY, screenW - 48.0f, 104.0f, 4.0f, {18, 24, 34, 255}, {36, 48, 68, 255}, 1.0f);
     font.drawTextShadow(renderer, "Add or Import Key", 40.0f, addY + 10.0f, {220, 235, 255, 255});
 
+    // Label input
     fontSmall.drawText(renderer, "Profile Label:", 40.0f, addY + 40.0f, {140, 165, 195, 255});
     bool activeLabel = (activeField == Field_NewKeyLabel);
     GameRenderer::drawRoundedRect(renderer, 130.0f, addY + 34.0f, 180.0f, 28.0f, 4.0f, {10, 14, 22, 255},
@@ -1366,6 +1469,7 @@ void RoomBrowser::renderAuthTab(SDL_Renderer* renderer, int screenW, int screenH
                                   activeLabel ? 1.5f : 1.0f);
     fontSmall.drawText(renderer, newKeyLabelInput + (activeLabel ? "_" : ""), 138.0f, addY + 39.0f, {255, 255, 255, 255});
 
+    // Key input
     fontSmall.drawText(renderer, "idkey String:", 40.0f, addY + 74.0f, {140, 165, 195, 255});
     bool activeKey = (activeField == Field_NewKeyString);
     float keyW = screenW - 240.0f - 130.0f;
@@ -1376,15 +1480,19 @@ void RoomBrowser::renderAuthTab(SDL_Renderer* renderer, int screenW, int screenH
     SDL_Color kdCol = newKeyStringInput.empty() ? SDL_Color{100, 120, 145, 180} : SDL_Color{255, 255, 255, 255};
     fontSmall.drawText(renderer, keyDisp + (activeKey ? "_" : ""), 138.0f, addY + 73.0f, kdCol);
 
+    // Paste from clipboard button
     GameRenderer::drawRoundedRect(renderer, screenW - 225.0f, addY + 68.0f, 195.0f, 28.0f, 4.0f, {30, 45, 68, 255}, {60, 85, 125, 200}, 1.0f);
     fontSmall.drawText(renderer, "📋 Paste Clipboard", screenW - 127.5f, addY + 73.0f, {210, 230, 255, 255}, TextAlign::Center);
 
+    // Add Key Button
     GameRenderer::drawRoundedRect(renderer, screenW - 420.0f, addY + 32.0f, 175.0f, 30.0f, 5.0f, {20, 83, 45, 255}, {34, 197, 94, 220}, 1.2f);
     fontSmall.drawTextShadow(renderer, "+ Add & Save Key", screenW - 332.5f, addY + 39.0f, {255, 255, 255, 255}, TextAlign::Center);
 
+    // Generate Fresh Key Button
     GameRenderer::drawRoundedRect(renderer, screenW - 225.0f, addY + 32.0f, 195.0f, 30.0f, 5.0f, {124, 45, 18, 255}, {249, 115, 22, 220}, 1.2f);
     fontSmall.drawTextShadow(renderer, "⚡ Generate Fresh Key", screenW - 127.5f, addY + 39.0f, {255, 255, 255, 255}, TextAlign::Center);
 
+    // 3. Saved Profiles Table (Bottom)
     float listY = 322.0f;
     float listH = screenH - listY - 20.0f;
     GameRenderer::drawRoundedRect(renderer, 24.0f, listY, screenW - 48.0f, listH, 4.0f, {18, 24, 34, 255}, {36, 48, 68, 255}, 1.0f);
@@ -1405,10 +1513,12 @@ void RoomBrowser::renderAuthTab(SDL_Renderer* renderer, int screenW, int screenH
         SDL_Color brCol = isActive ? SDL_Color{56, 189, 248, 220} : SDL_Color{35, 48, 68, 180};
         GameRenderer::drawRoundedRect(renderer, 34.0f, ry, screenW - 68.0f, 36.0f, 5.0f, bgCol, brCol, isActive ? 1.4f : 1.0f);
 
+        // Profile Label & Truncated Key
         font.drawTextShadow(renderer, p.label, 48.0f, ry + 8.0f, isActive ? SDL_Color{56, 189, 248, 255} : SDL_Color{240, 245, 255, 255});
         std::string sub = p.key.substr(0, 16) + "..." + p.key.substr(std::max(0, (int)p.key.size() - 10));
         fontSmall.drawText(renderer, sub, 260.0f, ry + 10.0f, {140, 165, 195, 220});
 
+        // Activate / Active Button
         if (isActive) {
             GameRenderer::drawRoundedRect(renderer, screenW - 340.0f, ry + 4.0f, 140.0f, 28.0f, 4.0f, {20, 83, 45, 240}, {34, 197, 94, 220}, 1.0f);
             fontSmall.drawText(renderer, "✔ Active In-Play", screenW - 270.0f, ry + 9.0f, {220, 252, 231, 255}, TextAlign::Center);
@@ -1417,9 +1527,11 @@ void RoomBrowser::renderAuthTab(SDL_Renderer* renderer, int screenW, int screenH
             fontSmall.drawTextShadow(renderer, "Play With Key", screenW - 270.0f, ry + 9.0f, {255, 255, 255, 255}, TextAlign::Center);
         }
 
+        // Copy Button
         GameRenderer::drawRoundedRect(renderer, screenW - 180.0f, ry + 4.0f, 75.0f, 28.0f, 4.0f, {26, 38, 56, 240}, {60, 85, 125, 200}, 1.0f);
         fontSmall.drawText(renderer, "📋 Copy", screenW - 142.5f, ry + 9.0f, {210, 230, 255, 255}, TextAlign::Center);
 
+        // Delete Button
         if (cfg.authProfiles.size() > 1) {
             GameRenderer::drawRoundedRect(renderer, screenW - 90.0f, ry + 4.0f, 55.0f, 28.0f, 4.0f, {127, 29, 29, 240}, {239, 68, 68, 200}, 1.0f);
             fontSmall.drawText(renderer, "🗑️", screenW - 62.5f, ry + 9.0f, {255, 255, 255, 255}, TextAlign::Center);
@@ -1432,8 +1544,10 @@ void RoomBrowser::renderSettingsTab(SDL_Renderer* renderer, int screenW, int scr
     float setTop = 72.0f;
     float setH = screenH - setTop - 24.0f;
 
+    // 3 Column Grid
     float colW = (screenW - 68.0f) / 3.0f;
 
+    // Helper: Draw Slider
     auto drawSlider = [&](const std::string& label, const std::string& valStr, float x, float y, float w, float ratio) {
         fontSmall.drawText(renderer, label, x, y, {180, 200, 225, 255});
         fontSmall.drawText(renderer, valStr, x + w, y, {56, 189, 248, 255}, TextAlign::Right);
@@ -1442,6 +1556,7 @@ void RoomBrowser::renderSettingsTab(SDL_Renderer* renderer, int screenW, int scr
         GameRenderer::drawRoundedRect(renderer, x, by, w * std::clamp(ratio, 0.0f, 1.0f), 10.0f, 5.0f, {56, 189, 248, 255});
     };
 
+    // Helper: Draw Toggle
     auto drawToggle = [&](const std::string& label, bool enabled, float x, float y) {
         fontSmall.drawText(renderer, label, x, y + 5.0f, {200, 215, 235, 255});
         SDL_Color bg = enabled ? SDL_Color{20, 83, 45, 255} : SDL_Color{35, 45, 62, 255};
@@ -1450,6 +1565,7 @@ void RoomBrowser::renderSettingsTab(SDL_Renderer* renderer, int screenW, int scr
         fontSmall.drawText(renderer, enabled ? "ON" : "OFF", x + colW - 42.5f, y + 5.0f, {255, 255, 255, 255}, TextAlign::Center);
     };
 
+    // Column 1: Netcode & Prediction (x: 24)
     float col1X = 24.0f;
     GameRenderer::drawRoundedRect(renderer, col1X, setTop, colW, setH, 8.0f, {15, 20, 30, 240}, {38, 50, 72, 220}, 1.2f);
     fontLarge.drawTextShadow(renderer, "⚡ Netcode & Prediction", col1X + 16.0f, setTop + 14.0f, {56, 189, 248, 255});
@@ -1494,6 +1610,7 @@ void RoomBrowser::renderSettingsTab(SDL_Renderer* renderer, int screenW, int scr
 
     fontSmall.drawText(renderer, "Holding [M] modulates movement ticks for precision micro-touches.", col1X + 16.0f, setTop + setH - 24.0f, {120, 145, 175, 220});
 
+    // Column 2: Graphics & Visual Themes (x: 24 + colW + 10)
     float col2X = col1X + colW + 10.0f;
     GameRenderer::drawRoundedRect(renderer, col2X, setTop, colW, setH, 8.0f, {15, 20, 30, 240}, {38, 50, 72, 220}, 1.2f);
     fontLarge.drawTextShadow(renderer, "🎨 Graphics & Display", col2X + 16.0f, setTop + 14.0f, {251, 191, 36, 255});
@@ -1501,6 +1618,7 @@ void RoomBrowser::renderSettingsTab(SDL_Renderer* renderer, int screenW, int scr
 
     drawToggle("VSync (Smooth Sync):", cfg.vsync, col2X + 16.0f, setTop + 54.0f);
 
+    // FPS Cap Chips
     fontSmall.drawText(renderer, "Target FPS:", col2X + 16.0f, setTop + 95.0f, {180, 200, 225, 255});
     int fpsCaps[] = {60, 120, 144, 240, 500};
     const char* fpsLabels[] = {"60", "120", "144", "240", "Max"};
@@ -1514,6 +1632,7 @@ void RoomBrowser::renderSettingsTab(SDL_Renderer* renderer, int screenW, int scr
         fontSmall.drawText(renderer, fpsLabels[i], cx + cw * 0.5f, setTop + 120.0f, {255, 255, 255, 255}, TextAlign::Center);
     }
 
+    // Ball Trail Styles
     fontSmall.drawText(renderer, "Ball Trail:", col2X + 16.0f, setTop + 155.0f, {180, 200, 225, 255});
     const char* trailLabels[] = {"Off", "Auto", "Neon", "Fire", "White", "Ghost"};
     for (int i = 0; i < 6; ++i) {
@@ -1526,6 +1645,7 @@ void RoomBrowser::renderSettingsTab(SDL_Renderer* renderer, int screenW, int scr
         fontSmall.drawText(renderer, trailLabels[i], cx + cw * 0.5f, setTop + 180.0f, {255, 255, 255, 255}, TextAlign::Center);
     }
 
+    // Pitch Themes
     fontSmall.drawText(renderer, "Pitch Theme:", col2X + 16.0f, setTop + 215.0f, {180, 200, 225, 255});
     const char* themeLabels[] = {"Grass", "Check", "Ice", "Neon", "Street", "Gold"};
     for (int i = 0; i < 6; ++i) {
@@ -1539,6 +1659,7 @@ void RoomBrowser::renderSettingsTab(SDL_Renderer* renderer, int screenW, int scr
         fontSmall.drawText(renderer, themeLabels[i], cx + cw * 0.5f, cy + 5.0f, {255, 255, 255, 255}, TextAlign::Center);
     }
 
+    // Column 3: Audio & Controls (x: col2X + colW + 10)
     float col3X = col2X + colW + 10.0f;
     GameRenderer::drawRoundedRect(renderer, col3X, setTop, colW, setH, 8.0f, {15, 20, 30, 240}, {38, 50, 72, 220}, 1.2f);
     fontLarge.drawTextShadow(renderer, "🔊 Audio & Keybinds", col3X + 16.0f, setTop + 14.0f, {168, 85, 247, 255});
@@ -1548,18 +1669,20 @@ void RoomBrowser::renderSettingsTab(SDL_Renderer* renderer, int screenW, int scr
     drawToggle("Goal Horn:", cfg.soundGoal, col3X + 16.0f, setTop + 126.0f);
     drawToggle("Chat Notification:", cfg.soundChat, col3X + 16.0f, setTop + 162.0f);
 
+    // Controls reference
     fontSmall.drawText(renderer, "Superpower Keybinds:", col3X + 16.0f, setTop + 205.0f, {251, 191, 36, 255});
     fontSmall.drawText(renderer, "• Shoot: Space / X", col3X + 24.0f, setTop + 225.0f, {200, 215, 235, 255});
     fontSmall.drawText(renderer, "• Slide Superpower: [C]", col3X + 24.0f, setTop + 245.0f, {200, 215, 235, 255});
     fontSmall.drawText(renderer, "• Sprint Superpower: [V] or [E]", col3X + 24.0f, setTop + 265.0f, {200, 215, 235, 255});
     fontSmall.drawText(renderer, "• Fake Shot: [F]  |  Pitch Rotate: [R]", col3X + 24.0f, setTop + 285.0f, {200, 215, 235, 255});
 
+    // Reset Defaults Button
     GameRenderer::drawRoundedRect(renderer, screenW - 240.0f, screenH - 65.0f, 200.0f, 32.0f, 5.0f, {127, 29, 29, 255}, {239, 68, 68, 220}, 1.2f);
     fontSmall.drawTextShadow(renderer, "↺ Reset to Defaults", screenW - 140.0f, screenH - 57.0f, {255, 255, 255, 255}, TextAlign::Center);
 }
 
 void RoomBrowser::renderFlagModal(SDL_Renderer* renderer, int screenW, int screenH) {
-
+    // Dim background
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 180);
     SDL_Rect fullR{0, 0, screenW, screenH};
     SDL_RenderFillRect(renderer, &fullR);
@@ -1574,6 +1697,7 @@ void RoomBrowser::renderFlagModal(SDL_Renderer* renderer, int screenW, int scree
     fontLarge.drawTextShadow(renderer, "Select Country Flag", mx + 20.0f, my + 14.0f, {56, 189, 248, 255});
     fontSmall.drawText(renderer, "✕", mx + mw - 28.0f, my + 14.0f, {200, 215, 235, 255});
 
+    // Search bar inside modal
     bool activeFs = (activeField == Field_FlagSearch);
     GameRenderer::drawRoundedRect(renderer, mx + 20.0f, my + 50.0f, mw - 40.0f, 32.0f, 5.0f, {10, 14, 22, 255},
                                   activeFs ? SDL_Color{56, 189, 248, 255} : SDL_Color{48, 62, 86, 200},
@@ -1582,6 +1706,7 @@ void RoomBrowser::renderFlagModal(SDL_Renderer* renderer, int screenW, int scree
     SDL_Color qc = flagSearchInput.empty() ? SDL_Color{100, 120, 145, 200} : SDL_Color{255, 255, 255, 255};
     fontSmall.drawText(renderer, qDisp + (activeFs ? "_" : ""), mx + 30.0f, my + 59.0f, qc);
 
+    // Filtered Country Items
     float listY = my + 94.0f;
     float itemH = 34.0f;
     int maxItems = static_cast<int>((mh - 110.0f) / itemH);
@@ -1596,9 +1721,11 @@ void RoomBrowser::renderFlagModal(SDL_Renderer* renderer, int screenW, int scree
         SDL_Color br = isCurrent ? SDL_Color{56, 189, 248, 220} : SDL_Color{35, 45, 65, 180};
         GameRenderer::drawRoundedRect(renderer, mx + 20.0f, iy, mw - 40.0f, itemH - 3.0f, 4.0f, bg, br, isCurrent ? 1.4f : 0.0f);
 
+        // Code Pill
         GameRenderer::drawRoundedRect(renderer, mx + 28.0f, iy + 4.0f, 44.0f, 22.0f, 3.0f, {30, 42, 64, 255}, {60, 85, 125, 200}, 1.0f);
         fontSmall.drawText(renderer, c.code, mx + 50.0f, iy + 8.0f, {220, 240, 255, 255}, TextAlign::Center);
 
+        // Country Name
         font.drawTextShadow(renderer, c.name, mx + 85.0f, iy + 7.0f, {245, 248, 255, 255});
 
         if (isCurrent) {
@@ -1684,6 +1811,7 @@ void RoomBrowser::renderShortcutsTab(SDL_Renderer* renderer, int screenW, int sc
         font.drawTextShadow(renderer, items[i].label, 56.0f, ry + 10.0f, {245, 248, 255, 255});
         fontSmall.drawText(renderer, items[i].desc, 320.0f, ry + 11.0f, {140, 165, 195, 220});
 
+        // Key Button
         float btnW = 110.0f;
         float btnX = screenW - 200.0f;
         std::string keyName = isRebinding ? "[Press Key...]" : (items[i].keycode == 0 ? "[None]" : ("[" + std::string(SDL_GetKeyName(items[i].keycode)) + "]"));
@@ -1692,11 +1820,13 @@ void RoomBrowser::renderShortcutsTab(SDL_Renderer* renderer, int screenW, int sc
         GameRenderer::drawRoundedRect(renderer, btnX, ry + 4.0f, btnW, 30.0f, 5.0f, bgCol, brCol, 1.2f);
         fontSmall.drawTextShadow(renderer, keyName, btnX + btnW * 0.5f, ry + 10.0f, {255, 255, 255, 255}, TextAlign::Center);
 
+        // Remove / Clear button (✕)
         float clrX = screenW - 82.0f;
         GameRenderer::drawRoundedRect(renderer, clrX, ry + 4.0f, 38.0f, 30.0f, 5.0f, {32, 20, 26, 255}, {185, 28, 28, 180}, 1.0f);
         fontSmall.drawText(renderer, "✕", clrX + 19.0f, ry + 10.0f, {248, 113, 113, 255}, TextAlign::Center);
     }
 
+    // Fixed Controls Cheat-Sheet at bottom
     float boxY = startY + 6 * rowH + 16.0f;
     GameRenderer::drawRoundedRect(renderer, 40.0f, boxY, screenW - 80.0f, 80.0f, 6.0f, {14, 18, 28, 220}, {40, 52, 72, 180}, 1.0f);
     fontSmall.drawText(renderer, "Standard Match Controls:", 56.0f, boxY + 12.0f, {251, 191, 36, 255});
@@ -1705,8 +1835,9 @@ void RoomBrowser::renderShortcutsTab(SDL_Renderer* renderer, int screenW, int sc
     fontSmall.drawText(renderer, "• Match Overlays: [F1] Esports  |  [F2] Tactical Assist  |  [F3] Visuals & Themes  |  [R] Rotate Pitch", 360.0f, boxY + 34.0f, {200, 215, 235, 255});
     fontSmall.drawText(renderer, "• Chat: [Enter] / [T]  |  Menu: [Esc] / [Tab]", 360.0f, boxY + 54.0f, {200, 215, 235, 255});
 
+    // Reset Defaults Button
     GameRenderer::drawRoundedRect(renderer, screenW - 240.0f, screenH - 65.0f, 200.0f, 32.0f, 5.0f, {127, 29, 29, 255}, {239, 68, 68, 220}, 1.2f);
     fontSmall.drawTextShadow(renderer, "↺ Reset Shortcuts", screenW - 140.0f, screenH - 57.0f, {255, 255, 255, 255}, TextAlign::Center);
 }
 
-}
+} // namespace haxball

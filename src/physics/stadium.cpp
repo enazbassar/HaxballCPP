@@ -25,9 +25,10 @@ void Segment::setCurveDeg(double deg) {
 
 void Segment::update(const std::vector<Vertex>& vertices) {
     if (v0 < 0 || v0 >= (int)vertices.size() || v1 < 0 || v1 >= (int)vertices.size()) return;
-    const auto& p = vertices[v0].pos;
-    const auto& O = vertices[v1].pos;
+    const auto& p = vertices[v0].pos; // H.B
+    const auto& O = vertices[v1].pos; // M.B
 
+    double absBias = std::abs(bias);
     if (std::isfinite(curveF)) {
         isArc = true;
         double F = 0.5 * (O.x - p.x);
@@ -46,6 +47,11 @@ void Segment::update(const std::vector<Vertex>& vertices) {
             v1Normal = -v1Normal;
         }
         center = Vec2(B, s);
+        double pad = arcRadius + absBias;
+        minX = B - pad;
+        maxX = B + pad;
+        minY = s - pad;
+        maxY = s + pad;
     } else {
         isArc = false;
         double F = p.x - O.x;
@@ -56,6 +62,10 @@ void Segment::update(const std::vector<Vertex>& vertices) {
         } else {
             normal = Vec2(0.0, 1.0);
         }
+        minX = std::min(p.x, O.x) - absBias;
+        maxX = std::max(p.x, O.x) + absBias;
+        minY = std::min(p.y, O.y) - absBias;
+        maxY = std::max(p.y, O.y) + absBias;
     }
 }
 
@@ -76,6 +86,27 @@ void Stadium::recompute() {
     for (auto& seg : segments) {
         seg.update(vertices);
     }
+    collidablePlaneIndices.clear();
+    collidablePlaneIndices.reserve(planes.size());
+    for (uint32_t i = 0; i < static_cast<uint32_t>(planes.size()); ++i) {
+        if (planes[i].cMask != 0 && planes[i].cGroup != 0) {
+            collidablePlaneIndices.push_back(i);
+        }
+    }
+    collidableSegmentIndices.clear();
+    collidableSegmentIndices.reserve(segments.size());
+    for (uint32_t i = 0; i < static_cast<uint32_t>(segments.size()); ++i) {
+        if (segments[i].cMask != 0 && segments[i].cGroup != 0) {
+            collidableSegmentIndices.push_back(i);
+        }
+    }
+    collidableVertexIndices.clear();
+    collidableVertexIndices.reserve(vertices.size());
+    for (uint32_t i = 0; i < static_cast<uint32_t>(vertices.size()); ++i) {
+        if (vertices[i].cMask != 0 && vertices[i].cGroup != 0) {
+            collidableVertexIndices.push_back(i);
+        }
+    }
 }
 
 Disc Stadium::makeDefaultBall() {
@@ -89,7 +120,7 @@ Disc Stadium::makeDefaultBall() {
     ball.bCoef = 0.5;
     ball.color = 0xFFFFFF;
     ball.cMask = 63;
-    ball.cGroup = 193;
+    ball.cGroup = 193; // 1 | 64 | 128
     return ball;
 }
 
@@ -230,6 +261,7 @@ void Stadium::initStandard(const std::string& stName, double w, double h, double
     planes.push_back({Vec2(1.0, 0.0), -w, 0.0, 63, 32});
     planes.push_back({Vec2(-1.0, 0.0), -w, 0.0, 63, 32});
 
+    // Right goal (Blue goal, team = 2), Left goal (Red goal, team = 1)
     addGoalPostAndNet(bW, 1.0, goalY, 13421823, 2);
     addGoalPostAndNet(-bW, -1.0, goalY, 16764108, 1);
     addKickOffBarrier(koR, h);
@@ -347,6 +379,7 @@ std::shared_ptr<Stadium> Stadium::deserialize(::BufferReader& sr) {
     st->canBeStored = sr.readU8() != 0;
     st->kickOffResetFull = sr.readU8() != 0;
 
+    // Vertices
     uint8_t vCount = sr.readU8();
     st->vertices.reserve(vCount);
     for (uint8_t i = 0; i < vCount; ++i) {
@@ -360,6 +393,7 @@ std::shared_ptr<Stadium> Stadium::deserialize(::BufferReader& sr) {
         st->vertices.push_back(v);
     }
 
+    // Segments
     uint8_t sCount = sr.readU8();
     st->segments.reserve(sCount);
     for (uint8_t i = 0; i < sCount; ++i) {
@@ -377,6 +411,7 @@ std::shared_ptr<Stadium> Stadium::deserialize(::BufferReader& sr) {
         st->segments.push_back(s);
     }
 
+    // Planes
     uint8_t pCount = sr.readU8();
     st->planes.reserve(pCount);
     for (uint8_t i = 0; i < pCount; ++i) {
@@ -390,6 +425,7 @@ std::shared_ptr<Stadium> Stadium::deserialize(::BufferReader& sr) {
         st->planes.push_back(p);
     }
 
+    // Goals
     uint8_t gCount = sr.readU8();
     st->goals.reserve(gCount);
     for (uint8_t i = 0; i < gCount; ++i) {
@@ -402,6 +438,7 @@ std::shared_ptr<Stadium> Stadium::deserialize(::BufferReader& sr) {
         st->goals.push_back(g);
     }
 
+    // Discs
     uint8_t dCount = sr.readU8();
     st->discs.reserve(dCount);
     for (uint8_t i = 0; i < dCount; ++i) {
@@ -410,6 +447,7 @@ std::shared_ptr<Stadium> Stadium::deserialize(::BufferReader& sr) {
         st->discs.push_back(d);
     }
 
+    // Joints
     uint8_t jCount = sr.readU8();
     st->joints.reserve(jCount);
     for (uint8_t i = 0; i < jCount; ++i) {
@@ -423,6 +461,7 @@ std::shared_ptr<Stadium> Stadium::deserialize(::BufferReader& sr) {
         st->joints.push_back(j);
     }
 
+    // Red spawn points
     uint8_t rCount = sr.readU8();
     st->redSpawnPoints.reserve(rCount);
     for (uint8_t i = 0; i < rCount; ++i) {
@@ -431,6 +470,7 @@ std::shared_ptr<Stadium> Stadium::deserialize(::BufferReader& sr) {
         st->redSpawnPoints.emplace_back(x, y);
     }
 
+    // Blue spawn points
     uint8_t bCount = sr.readU8();
     st->blueSpawnPoints.reserve(bCount);
     for (uint8_t i = 0; i < bCount; ++i) {
@@ -441,6 +481,119 @@ std::shared_ptr<Stadium> Stadium::deserialize(::BufferReader& sr) {
 
     st->recompute();
     return st;
+}
+
+void Stadium::serialize(::BufferWriter& sw) const {
+    if (defaultStadiumId != 255) {
+        sw.writeU8(defaultStadiumId);
+        return;
+    }
+
+    sw.writeU8(255);
+    sw.writeOptStr(name.empty() ? nullptr : &name);
+    sw.writeI32BE(bgType);
+    sw.writeF64BE(bgWidth);
+    sw.writeF64BE(bgHeight);
+    sw.writeF64BE(bgKickOffRadius);
+    sw.writeF64BE(bgCornerRadius);
+    sw.writeF64BE(bgGoalLine);
+    sw.writeI32BE(static_cast<int32_t>(bgColor));
+    sw.writeF64BE(width);
+    sw.writeF64BE(height);
+    sw.writeF64BE(spawnDistance);
+
+    playerPhysics.serialize(sw);
+
+    sw.writeU16BE(maxViewWidth);
+    sw.writeU8(cameraFollow);
+    sw.writeU8(canBeStored ? 1 : 0);
+    sw.writeU8(kickOffResetFull ? 1 : 0);
+
+    uint8_t vCount = static_cast<uint8_t>(std::min<size_t>(vertices.size(), 255));
+    sw.writeU8(vCount);
+    for (uint8_t i = 0; i < vCount; ++i) {
+        const auto& v = vertices[i];
+        sw.writeF64BE(v.pos.x);
+        sw.writeF64BE(v.pos.y);
+        sw.writeF64BE(v.bCoef);
+        sw.writeI32BE(v.cMask);
+        sw.writeI32BE(v.cGroup);
+    }
+
+    uint8_t sCount = static_cast<uint8_t>(std::min<size_t>(segments.size(), 255));
+    sw.writeU8(sCount);
+    for (uint8_t i = 0; i < sCount; ++i) {
+        const auto& s = segments[i];
+        uint8_t flags = 0;
+        if (s.bias != 0.0) flags |= 1;
+        if (std::isfinite(s.curveF)) flags |= 2;
+        if (s.color != 0) flags |= 4;
+        if (s.visible) flags |= 8;
+        sw.writeU8(flags);
+        sw.writeU8(static_cast<uint8_t>(s.v0));
+        sw.writeU8(static_cast<uint8_t>(s.v1));
+        if (flags & 1) sw.writeF64BE(s.bias);
+        if (flags & 2) sw.writeF64BE(s.curveF);
+        if (flags & 4) sw.writeI32BE(s.color);
+        sw.writeF64BE(s.bCoef);
+        sw.writeI32BE(s.cMask);
+        sw.writeI32BE(s.cGroup);
+    }
+
+    uint8_t pCount = static_cast<uint8_t>(std::min<size_t>(planes.size(), 255));
+    sw.writeU8(pCount);
+    for (uint8_t i = 0; i < pCount; ++i) {
+        const auto& p = planes[i];
+        sw.writeF64BE(p.normal.x);
+        sw.writeF64BE(p.normal.y);
+        sw.writeF64BE(p.dist);
+        sw.writeF64BE(p.bCoef);
+        sw.writeI32BE(p.cMask);
+        sw.writeI32BE(p.cGroup);
+    }
+
+    uint8_t gCount = static_cast<uint8_t>(std::min<size_t>(goals.size(), 255));
+    sw.writeU8(gCount);
+    for (uint8_t i = 0; i < gCount; ++i) {
+        const auto& g = goals[i];
+        sw.writeF64BE(g.p0.x);
+        sw.writeF64BE(g.p0.y);
+        sw.writeF64BE(g.p1.x);
+        sw.writeF64BE(g.p1.y);
+        sw.writeI8(static_cast<int8_t>(g.team));
+    }
+
+    uint8_t dCount = static_cast<uint8_t>(std::min<size_t>(discs.size(), 255));
+    sw.writeU8(dCount);
+    for (uint8_t i = 0; i < dCount; ++i) {
+        discs[i].serialize(sw);
+    }
+
+    uint8_t jCount = static_cast<uint8_t>(std::min<size_t>(joints.size(), 255));
+    sw.writeU8(jCount);
+    for (uint8_t i = 0; i < jCount; ++i) {
+        const auto& j = joints[i];
+        sw.writeU8(j.d0);
+        sw.writeU8(j.d1);
+        sw.writeF64BE(j.minLength);
+        sw.writeF64BE(j.maxLength);
+        sw.writeF64BE(j.strength);
+        sw.writeI32BE(j.color);
+    }
+
+    uint8_t rCount = static_cast<uint8_t>(std::min<size_t>(redSpawnPoints.size(), 255));
+    sw.writeU8(rCount);
+    for (uint8_t i = 0; i < rCount; ++i) {
+        sw.writeF64BE(redSpawnPoints[i].x);
+        sw.writeF64BE(redSpawnPoints[i].y);
+    }
+
+    uint8_t bCount = static_cast<uint8_t>(std::min<size_t>(blueSpawnPoints.size(), 255));
+    sw.writeU8(bCount);
+    for (uint8_t i = 0; i < bCount; ++i) {
+        sw.writeF64BE(blueSpawnPoints[i].x);
+        sw.writeF64BE(blueSpawnPoints[i].y);
+    }
 }
 
 static int32_t parseHbsCollisionFlags(const nlohmann::json& arr, int32_t defaultVal) {
@@ -487,13 +640,90 @@ static int32_t parseHbsColor(const nlohmann::json& val, int32_t defaultVal) {
     return defaultVal;
 }
 
+static std::string sanitizeHbsJson(const std::string& raw) {
+    // Strip // and /* */ comments and replace bare Infinity outside string literals,
+    // plus remove trailing commas before ] or }.
+    std::string out;
+    out.reserve(raw.size());
+    bool inStr = false;
+    bool escape = false;
+    for (size_t i = 0; i < raw.size(); ++i) {
+        char c = raw[i];
+        if (inStr) {
+            out.push_back(c);
+            if (escape) escape = false;
+            else if (c == '\\') escape = true;
+            else if (c == '"') inStr = false;
+            continue;
+        }
+        if (c == '"') {
+            inStr = true;
+            out.push_back(c);
+            continue;
+        }
+        if (c == '/' && i + 1 < raw.size() && raw[i + 1] == '/') {
+            while (i < raw.size() && raw[i] != '\n') ++i;
+            if (i < raw.size()) out.push_back('\n');
+            continue;
+        }
+        if (c == '/' && i + 1 < raw.size() && raw[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < raw.size() && !(raw[i] == '*' && raw[i + 1] == '/')) ++i;
+            ++i;
+            continue;
+        }
+        if (c == 'I' && raw.compare(i, 8, "Infinity") == 0) {
+            bool prevOk = (i == 0 || (!std::isalnum(static_cast<unsigned char>(raw[i - 1])) && raw[i - 1] != '_'));
+            bool nextOk = (i + 8 >= raw.size() || (!std::isalnum(static_cast<unsigned char>(raw[i + 8])) && raw[i + 8] != '_'));
+            if (prevOk && nextOk) {
+                out.append("\"rigid\"");
+                i += 7;
+                continue;
+            }
+        }
+        out.push_back(c);
+    }
+    // Strip trailing commas before ] or }
+    std::string clean;
+    clean.reserve(out.size());
+    inStr = false;
+    escape = false;
+    for (size_t i = 0; i < out.size(); ++i) {
+        char c = out[i];
+        if (inStr) {
+            clean.push_back(c);
+            if (escape) escape = false;
+            else if (c == '\\') escape = true;
+            else if (c == '"') inStr = false;
+            continue;
+        }
+        if (c == '"') {
+            inStr = true;
+            clean.push_back(c);
+            continue;
+        }
+        if (c == ',') {
+            size_t j = i + 1;
+            while (j < out.size() && std::isspace(static_cast<unsigned char>(out[j]))) ++j;
+            if (j < out.size() && (out[j] == ']' || out[j] == '}')) {
+                continue; // skip trailing comma
+            }
+        }
+        clean.push_back(c);
+    }
+    return clean;
+}
+
 std::shared_ptr<Stadium> Stadium::loadFromHbsFile(const std::string& path) {
     std::ifstream ifs(path);
     if (!ifs.is_open()) return nullptr;
 
+    std::string raw((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+    std::string clean = sanitizeHbsJson(raw);
+
     nlohmann::json j;
     try {
-        ifs >> j;
+        j = nlohmann::json::parse(clean);
     } catch (...) {
         return nullptr;
     }
@@ -543,6 +773,7 @@ std::shared_ptr<Stadium> Stadium::loadFromHbsFile(const std::string& path) {
         }
     }
 
+    // Vertices
     if (j.contains("vertexes") && j["vertexes"].is_array()) {
         int idx = 0;
         for (const auto& vj : j["vertexes"]) {
@@ -557,6 +788,7 @@ std::shared_ptr<Stadium> Stadium::loadFromHbsFile(const std::string& path) {
         }
     }
 
+    // Segments
     if (j.contains("segments") && j["segments"].is_array()) {
         for (const auto& sj : j["segments"]) {
             Segment s;
@@ -579,6 +811,7 @@ std::shared_ptr<Stadium> Stadium::loadFromHbsFile(const std::string& path) {
         }
     }
 
+    // Planes
     if (j.contains("planes") && j["planes"].is_array()) {
         for (const auto& pj : j["planes"]) {
             Plane p;
@@ -597,6 +830,7 @@ std::shared_ptr<Stadium> Stadium::loadFromHbsFile(const std::string& path) {
         }
     }
 
+    // Goals
     if (j.contains("goals") && j["goals"].is_array()) {
         for (const auto& gj : j["goals"]) {
             Goal g;
@@ -615,6 +849,7 @@ std::shared_ptr<Stadium> Stadium::loadFromHbsFile(const std::string& path) {
         }
     }
 
+    // Discs (ball is disc 0 when ballPhysics == "disc0"; otherwise prepend ballPhysics)
     bool ballIsDisc0 = (j.contains("ballPhysics") && j["ballPhysics"].is_string() && j["ballPhysics"].get<std::string>() == "disc0");
     if (!ballIsDisc0) {
         Disc ball = makeDefaultBall();
@@ -667,6 +902,7 @@ std::shared_ptr<Stadium> Stadium::loadFromHbsFile(const std::string& path) {
         }
     }
 
+    // Joints
     if (j.contains("joints") && j["joints"].is_array()) {
         for (const auto& jj : j["joints"]) {
             Joint jt;
@@ -696,4 +932,4 @@ std::shared_ptr<Stadium> Stadium::loadFromHbsFile(const std::string& path) {
     return st;
 }
 
-}
+} // namespace haxball

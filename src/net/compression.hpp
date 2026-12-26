@@ -23,7 +23,7 @@ inline std::vector<uint8_t> raw_deflate(const uint8_t* in_data, size_t in_size) 
 }
 
 inline std::vector<uint8_t> raw_inflate(const uint8_t* in_data, size_t in_size) {
-    constexpr size_t kMaxInflateBytes = 16u * 1024u * 1024u;
+    constexpr size_t kMaxInflateBytes = 16u * 1024u * 1024u; // 16 MiB safety cap against corrupt/zip-bomb streams
     z_stream inf;
     memset(&inf, 0, sizeof(inf));
     if (inflateInit2(&inf, -15) != Z_OK) {

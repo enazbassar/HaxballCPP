@@ -33,6 +33,7 @@ enum class ConnectionStatus {
     Failed
 };
 
+// Exponentially-weighted moving quantile filter (exact port of lB in api.js)
 class WeightedQuantileFilter {
 public:
     explicit WeightedQuantileFilter(size_t maxSamples = 50) : maxCount(maxSamples) {}
@@ -96,15 +97,16 @@ private:
 };
 
 struct GameAction {
-    uint32_t frame = 0;
-    uint32_t order = 0;
-    uint16_t senderId = 0;
-    uint32_t clientSeq = 0;
-    uint8_t eventType = 0;
+    uint32_t frame = 0;     // N$
+    uint32_t order = 0;     // D_
+    uint16_t senderId = 0;  // X
+    uint32_t clientSeq = 0; // LX
+    uint8_t eventType = 0;  // $
 
-    bool isPredicted = false;
-    bool isTimed = false;
+    bool isPredicted = false; // J$
+    bool isTimed = false;     // r$
 
+    // Union/variant fields for all 27 Haxball action types (0..26)
     std::string strVal;
     std::optional<std::string> optStr1;
     std::optional<std::string> optStr2;
@@ -132,8 +134,8 @@ struct GameAction {
 struct AnnouncementMsg {
     std::string text;
     uint32_t color = 0xFFFFFF;
-    uint8_t style = 0;
-    uint8_t sound = 1;
+    uint8_t style = 0; // 0: normal, 1: bold, 2: italic, 3: small, 4: small-bold, 5: small-italic
+    uint8_t sound = 1; // 0: none, 1: normal, 2: highlight
 };
 
 class HaxballClient {
@@ -145,7 +147,14 @@ public:
     void setAuthKey(const std::string& key) { activeAuthKey = key; }
     std::string getAuthKey() const { return activeAuthKey; }
     void disconnect();
-    void update();
+    void update(); // Call each frame from main loop
+
+    // Staged insta-rejoin: opens a background WebRTC connection, holds the final
+    // challenge handshake until ready, then disconnects & finishes the handshake.
+    bool startInstaRejoin();
+    void cancelInstaRejoin();
+    bool isInstaRejoinPending() const;
+    std::function<void(const std::string& msg, uint32_t color)> onInstaRejoinStatus;
 
     void sendInput(uint32_t keyMask, std::optional<uint32_t> explicitFrame = std::nullopt, bool isOneTickPulse = false);
     void sendChat(const std::string& msg);
@@ -158,6 +167,15 @@ public:
     void pauseGame();
     void autoTeams();
     void toggleLockTeams();
+    void kickBanPlayer(uint32_t playerId, const std::string& reason, bool isBan);
+    void setPlayerAdmin(uint32_t playerId, bool isAdmin);
+    void setScoreLimit(int limit);
+    void setTimeLimit(int limit);
+    void setDefaultStadium(uint8_t defaultId);
+    void setCustomStadium(const std::shared_ptr<Stadium>& stadium);
+    void resetAllToSpec();
+    void swapTeams();
+    bool isAdmin() const { return isLocalAdmin(); }
 
     void setExtrapolationMs(double ms) { extrapolationMs = std::clamp(ms, -200.0, 500.0); }
     double getExtrapolationMs() const { return extrapolationMs; }
@@ -167,6 +185,9 @@ public:
 
     void setAntiOpMode(bool enabled) { antiOpMode = enabled; }
     bool getAntiOpMode() const { return antiOpMode; }
+
+    void setSlideLogEnabled(bool enabled, bool clearFile = false);
+    bool isSlideLogEnabled() const { return slideLogEnabled; }
 
     enum class FakePingMode {
         Off,
@@ -208,6 +229,27 @@ public:
 
     void setVerbose(bool v) { verbose = v; }
     bool isVerbose() const { return verbose; }
+    void setBindAddress(const std::string& addr) { bindAddress = addr; }
+
+    void setSplitExtrap(bool enabled) {
+        std::lock_guard<std::recursive_mutex> lock(clientMutex);
+        splitExtrapEnabled = enabled;
+        rolloutCache.valid = false;
+    }
+    bool getSplitExtrap() const { return splitExtrapEnabled; }
+
+    void setVisualErrorSmooth(bool enabled) {
+        std::lock_guard<std::recursive_mutex> lock(clientMutex);
+        visualErrorSmoothEnabled = enabled;
+        if (!enabled) visualSmoothMap.clear();
+    }
+    bool getVisualErrorSmooth() const { return visualErrorSmoothEnabled; }
+
+    void setTightClockSync(bool enabled) {
+        std::lock_guard<std::recursive_mutex> lock(clientMutex);
+        tightClockSyncEnabled = enabled;
+    }
+    bool getTightClockSync() const { return tightClockSyncEnabled; }
 
     void setHandicapMs(int ms) {
         handicapMs = std::clamp(ms, 0, 300);
@@ -229,12 +271,15 @@ public:
     int getMaxPingMs() const { return maxPingMs; }
     uint32_t getCurrentFrame() const { return currentFrame; }
     uint32_t getTargetFrame() const;
+    double getMsUntilNextFrame() const;
     double getPredictedFramesAhead() const { return dD; }
 
+    // Returns the extrapolated/predicted render world for buttery-smooth high-FPS rendering
     std::shared_ptr<World> getWorld();
     std::shared_ptr<World> getRealExtrapWorld() const;
     std::shared_ptr<World> getAuthoritativeWorld() const;
 
+    // Callbacks
     std::function<void(const std::string& sender, int team, bool isAdmin, const std::string& message)> onChatReceived;
     std::function<void(const AnnouncementMsg& ann)> onAnnouncement;
     std::function<void(const std::string& reason)> onDisconnected;
@@ -267,6 +312,7 @@ private:
     double computeOffsetLocked(double nowMs) const;
     uint32_t computeTargetFrameLocked(double nowMs) const;
 
+    // Real-state per-opponent fake-shot history (updated on authoritative ticks)
     struct OpponentFakeMem {
         bool prevIsKicking = false;
         int32_t prevKickCooldown = 0;
@@ -280,7 +326,7 @@ private:
 
     std::shared_ptr<rtc::PeerConnection> pc;
     std::shared_ptr<rtc::WebSocket> ws;
-    std::shared_ptr<rtc::DataChannel> dcs[3];
+    std::shared_ptr<rtc::DataChannel> dcs[3]; // 0: c1, 1: c2, 2: c3
 
     std::unique_ptr<AuthSigner> signer;
     std::string roomId;
@@ -290,35 +336,45 @@ private:
     std::string playerAvatar;
     std::string activeAuthKey;
     bool verbose = false;
+    std::string bindAddress;
 
     std::atomic<ConnectionStatus> status{ConnectionStatus::Disconnected};
     std::string statusMessage;
     uint32_t myPlayerId = 0;
-    uint32_t actionSequence = 1;
+    uint32_t actionSequence = 1; // LL in api.js starts at 1
     std::atomic<uint32_t> lastSentKeyMask{0};
     uint32_t predictedPulseReleaseFrame = 0;
     bool lastSentChatIndicator = false;
 
-    uint32_t currentFrame = 0;
-    uint32_t totalActionsProcessed = 0;
-    uint32_t actionsAtCurrentFrame = 0;
+    // Lockstep & Rollback Netcode state ($X / f5 in api.js)
+    uint32_t currentFrame = 0;           // N
+    uint32_t totalActionsProcessed = 0;  // nX
+    uint32_t actionsAtCurrentFrame = 0;  // J_
     double dD = 10.0;
     double extrapolationMs = 0.0;
     bool antiFakeShot = true;
     bool antiOpMode = false;
+    bool splitExtrapEnabled = false;
+    bool visualErrorSmoothEnabled = false;
+    bool tightClockSyncEnabled = false;
+    bool slideLogEnabled = false;
+    bool slideLogLastKick = false;
+    double slideLogLastKickDownMs = 0.0;
+    double slideLogLastKickUpMs = 0.0;
+    void appendSlideLogLine(const std::string& line);
     int handicapMs = 0;
-    int handicapFrames = 0;
+    int handicapFrames = 0;              // k_
 
     struct FrameSync {
-        uint32_t targetFrame = 0;
-        uint32_t expectedActions = 0;
+        uint32_t targetFrame = 0;     // Gr
+        uint32_t expectedActions = 0; // zL
     };
-    std::vector<FrameSync> syncQueue;
-    std::vector<GameAction> actionQueue;
-    std::vector<GameAction> localPredictions;
+    std::vector<FrameSync> syncQueue;          // J5
+    std::vector<GameAction> actionQueue;       // OD
+    std::vector<GameAction> localPredictions;  // zr
 
-    WeightedQuantileFilter clockOffsetFilter{50};
-    WeightedQuantileFilter pingFilter{50};
+    WeightedQuantileFilter clockOffsetFilter{50}; // Nf
+    WeightedQuantileFilter pingFilter{50};        // vr
     int pingMs = 0;
     int maxPingMs = 0;
     std::optional<uint32_t> fakePingMs;
@@ -335,12 +391,77 @@ private:
     std::shared_ptr<World> baseWorld;
     std::shared_ptr<World> realExtrapWorld;
     std::shared_ptr<World> renderWorld;
+    uint64_t worldStateVersion = 1;
+
+    // Whole-tick extrapolation rollout cache (avoids re-running 10-30 full physics steps on every sub-frame at 240+ FPS)
+    struct RenderRolloutCache {
+        bool valid = false;
+        uint64_t version = 0;
+        uint32_t snapFrame = 0;
+        uint32_t endFrame = 0;
+        uint32_t realEndFrame = 0;
+        uint32_t predictRelease = 0;
+        uint32_t myPlayerId = 0;
+        bool antiFake = false;
+        bool antiOpMode = false;
+        bool splitExtrap = false;
+        bool extrapPositive = false;
+        bool hasRealPreSmooth = false;
+        World preFracWorld;
+        World realPreSmoothWorld;
+        std::shared_ptr<World> realWorld;
+    } rolloutCache;
+
+    struct VisualSmoothEntry {
+        Vec2 prevRawPos{0.0, 0.0};
+        Vec2 errorOffset{0.0, 0.0};
+        uint64_t lastVersion = 0;
+        double lastMs = 0.0;
+        bool initialized = false;
+    };
+    std::unordered_map<uint32_t, VisualSmoothEntry> visualSmoothMap;
+    std::vector<GameAction> scratchMerged;
     mutable std::recursive_mutex clientMutex;
 
     std::vector<nlohmann::json> localCandidates;
     std::vector<std::string> remoteIpv4Candidates;
     std::string offerSdp;
     int channelsOpen = 0;
+    uint64_t connectionGen = 0;
+
+    void closeActiveConnectionLocked();
+
+    struct StagedRejoin {
+        std::shared_ptr<rtc::PeerConnection> pc;
+        std::shared_ptr<rtc::WebSocket> ws;
+        std::shared_ptr<rtc::DataChannel> dcs[3];
+        bool dcOpen[3] = {false, false, false};
+        std::string offerSdp;
+        bool wsOpen = false;
+        bool offerSent = false;
+        std::vector<nlohmann::json> localCandidates;
+        int channelsOpen = 0;
+        std::vector<uint8_t> heldChallengeResp;
+        bool challengeReceived = false;
+        std::chrono::steady_clock::time_point challengeAt;
+        bool ready = false;
+        bool failed = false;
+        std::string failReason;
+        std::chrono::steady_clock::time_point startTime;
+    };
+    std::shared_ptr<StagedRejoin> stagedRejoin;
+
+    // Two-phase swap state (holds final challenge resp briefly so host processes old leave first)
+    std::vector<uint8_t> pendingRejoinResp;
+    std::chrono::steady_clock::time_point rejoinRespSendAt;
+    bool rejoinGraceActive = false;
+    bool rejoinAutoRetried = false;
+    std::chrono::steady_clock::time_point rejoinGraceUntil;
+    bool pendingFallbackReconnect = false;
+    std::chrono::steady_clock::time_point fallbackReconnectAt;
+    std::string fallbackReconnectReason;
+
+    void processStagedRejoin();
 };
 
-}
+} // namespace haxball

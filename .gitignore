@@ -21,8 +21,13 @@ win_deps/
 mac_deps/
 scratch/
 
-# Local personal runtime config (contains personal private keys & settings)
+# Local personal runtime config & generated client outputs
 haxball_config.json
+kits_db.json
+gamble_log.csv
+clips/
+replays/
+models/
 
 # Unpacked Windows staging folder
 Haxball_Client_Windows/

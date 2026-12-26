@@ -2,10 +2,15 @@
 
 #include <SDL2/SDL.h>
 #include "net/haxball_client.hpp"
+#include "bot/pro_bot_brain.hpp"
+#include "game/ldc_rules_engine.hpp"
+#include "net/haxball_server.hpp"
+#include "game/real_soccer_25d.hpp"
 #include "physics/world.hpp"
 #include "render/renderer.hpp"
 #include "ui/room_browser.hpp"
 #include "ui/cockpit_menu.hpp"
+#include "ui/replay_analyzer.hpp"
 #include "audio/sound.hpp"
 #include <memory>
 #include <string>
@@ -19,7 +24,8 @@ enum class AppState {
     Browser,
     Connecting,
     Multiplayer,
-    Sandbox
+    Sandbox,
+    Replay
 };
 
 class App {
@@ -27,7 +33,7 @@ public:
     App();
     ~App();
 
-    bool init(const std::string& autoRoom = "", bool autoSandbox = false, bool testMode = false, bool verbose = false);
+    bool init(const std::string& autoRoom = "", bool autoSandbox = false, bool testMode = false, bool verbose = false, bool autoLocal25D = false, bool autoBot5v5 = false, bool autoWatch5v5 = false, const std::string& autoWatchDrill = "");
     void run();
 
 private:
@@ -41,8 +47,14 @@ private:
 
     void startMultiplayer(const std::string& roomId, const std::string& password = "");
     void startSandbox();
+    void startBotMatch5v5(bool watchOnly = false);
+    void startDrillWatch(const std::string& mode);
+    void resetDrillWatchScenario();
     void startPenaltyPractice();
     void resetPenaltyRound();
+    void startCornerPractice();
+    void resetCornerRound();
+    void startLocal25D();
     void leaveToBrowser();
 
     bool testMode = false;
@@ -60,6 +72,7 @@ private:
     RoomBrowser browser;
     GameRenderer gameRenderer;
     CockpitMenu cockpitMenu;
+    ReplayAnalyzer replayAnalyzer;
     FontRenderer connectingFont;
     SoundManager sound;
     HaxballClient client;
@@ -82,6 +95,20 @@ private:
     std::mutex clientEventMutex;
     std::vector<ClientUiEvent> pendingClientEvents;
     bool penaltyPracticeMode = false;
+    bool cornerPracticeMode = false;
+    bool local25DMode = false;
+    std::unique_ptr<HaxballServer> local25DServer;
+    std::unique_ptr<RealSoccer25D> local25DGame;
+    bool cornerPracticeTop = false;        // false: Bottom-Right corner, true: Top-Right corner
+    bool cornerPracticeKickTaken = false;
+    bool cornerPracticeRoundFinished = false;
+    int cornerPracticeChargeTicks = 0;
+    int cornerPracticePostKickTicks = 0;
+    int cornerPracticeResetDelayTicks = 0;
+    int cornerPracticeGoals = 0;
+    int cornerPracticeAttempts = 0;
+    int cornerCurveTicks = 0;
+    Vec2 cornerBallGravity{0.0, 0.0};
     int penaltyGoals = 0;
     int penaltySaves = 0;
     int penaltyMisses = 0;
@@ -100,13 +127,14 @@ private:
     std::shared_ptr<World> frameRenderWorld;
     std::shared_ptr<World> frameRealWorld;
 
-    uint32_t rawPhysicalMask = 0;
+    // SOCD / Last-Input Priority state tracking
+    uint32_t rawPhysicalMask = 0; // Raw physical inputs without SOCD resolution
     uint64_t pressTimeUp = 0;
     uint64_t pressTimeDown = 0;
     uint64_t pressTimeLeft = 0;
     uint64_t pressTimeRight = 0;
-    int socdHoldTicksRemainingX = 0;
-    int socdHoldTicksRemainingY = 0;
+    int socdHoldTicksRemainingX = 0; // Transition delay hold ticks for horizontal axis (v=0 pivot)
+    int socdHoldTicksRemainingY = 0; // Transition delay hold ticks for vertical axis (v=0 pivot)
     uint32_t socdPendingMaskX = 0;
     uint32_t socdPendingMaskY = 0;
 
@@ -115,6 +143,31 @@ private:
     int fps = 60;
     int frameCount = 0;
     Uint32 fpsTimer = 0;
+
+    bool botMatch5v5Mode = false;
+    bool botMatchWatchOnly = false;
+    std::string drillWatchMode;
+    int drillWatchTick = 0;
+    int drillWatchRound = 0;
+    std::vector<std::pair<uint32_t, ProBotBrain>> botMatchBrains;
+    LdcRulesEngine botMatchRules;
+    int botMatchLoadedGen = -1;
+    int botMatchReloadTick = 0;
+
+    // Sandbox roulette simulator for testing Auto-Gamble Bot offline
+    bool sandboxGamblePending = false;
+    float sandboxGambleTimer = 0.0f;
+    std::string sandboxGambleColor = "red";
+    int64_t sandboxGambleAmount = 200;
+    void triggerSandboxGamble(const std::string& chatMsg);
+
+    // VIP Avatar Animator runtime state
+    double avatarAnimTimer = 0.0;
+    int avatarAnimFrameIdx = 0;
+    int avatarAnimDir = 1;
+    bool avatarAnimWasEnabled = false;
+    int avatarAnimLastPreset = -1;
+    void updateAvatarAnimator(double dt);
 };
 
-}
+} // namespace haxball

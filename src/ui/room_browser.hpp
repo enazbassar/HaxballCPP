@@ -17,8 +17,12 @@ enum class BrowserAction {
     JoinDirectId,
     StartSandbox,
     StartPenaltyPractice,
+    StartCornerPractice,
+    StartLocal25D,
+    OpenReplayAnalyzer,
     RefreshRooms,
-    SettingsChanged
+    SettingsChanged,
+    QuitApp
 };
 
 enum class LauncherTab {
@@ -78,6 +82,7 @@ private:
     LauncherTab currentTab = LauncherTab::Rooms;
     QuickFilter quickFilter = QuickFilter::All;
 
+    // Player Profile inputs (auto-remembered in AppConfig)
     std::string playerNameInput = "ProPlayer";
     std::string playerAvatarInput = "⚽";
     std::string playerFlagInput = "nl";
@@ -85,27 +90,32 @@ private:
     std::string directIdInput = "";
     std::string passwordInput = "";
 
+    // Auth Tab inputs
     std::string newKeyLabelInput = "";
     std::string newKeyStringInput = "";
     bool showFullActiveKey = false;
     int authScrollOffset = 0;
 
+    // Flag Modal state
     bool showFlagPicker = false;
     std::string flagSearchInput = "";
     int flagScrollOffset = 0;
     std::vector<CountryEntry> allCountries;
     std::vector<CountryEntry> filteredCountries;
 
+    // Feedback Toast notification
     std::string toastMessage = "";
     float toastTimer = 0.0f;
     bool toastIsError = false;
 
-    int nameStyleIndex = 0;
+    // Nickname Styling
+    int nameStyleIndex = 0; // 0: Normal, 1: Circled Black, 2: Monospace, 3: Bold, 4: Italic, 5: Double-Struck, 6: Small-Caps
     void cycleNameStyle();
 
-    int draggingSlider = -1;
+    // Dragging sliders in Settings
+    int draggingSlider = -1; // -1: none, 0: extrapolation, 1: fakeShotInterval, 2: realShotInterval, 3: slowSpeedPercent
 
-    int rebindingKey = -1;
+    int rebindingKey = -1; // -1: none, 0: slide, 1: sprint, 2: sprintAlt, 3: realShot, 4: slowMove, 5: fakeToggle
 
     enum ActiveField {
         Field_None,
@@ -127,6 +137,7 @@ private:
     FontRenderer fontTitle;
     std::atomic<bool> isLoading{false};
 
+    // Sub-renders
     void renderHeader(SDL_Renderer* renderer, int screenW, int screenH);
     void renderProfileBar(SDL_Renderer* renderer, int screenW, int screenH);
     void renderRoomsTab(SDL_Renderer* renderer, int screenW, int screenH);
@@ -137,4 +148,4 @@ private:
     void renderToast(SDL_Renderer* renderer, int screenW, int screenH);
 };
 
-}
+} // namespace haxball

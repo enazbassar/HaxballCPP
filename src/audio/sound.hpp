@@ -56,4 +56,4 @@ private:
     bool loadOgg(const std::string& path, DecodedAudio& outAudio);
 };
 
-}
+} // namespace haxball

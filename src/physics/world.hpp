@@ -40,6 +40,16 @@ struct TeamColors {
             if (i < 4) colors.push_back(c);
         }
     }
+
+    void serialize(::BufferWriter& sw) const {
+        sw.writeU8(angle);
+        sw.writeI32BE(textColor);
+        uint8_t count = static_cast<uint8_t>(std::min<size_t>(colors.size(), 4));
+        sw.writeU8(count);
+        for (uint8_t i = 0; i < count; ++i) {
+            sw.writeI32BE(colors[i]);
+        }
+    }
 };
 
 struct Player {
@@ -48,7 +58,7 @@ struct Player {
     std::string flag = "nl";
     std::string avatar = "";
     std::optional<std::string> headlessAvatar;
-    int team = 0;
+    int team = 0; // 0: Spectators, 1: Red, 2: Blue
     int32_t teamOrder = 0;
     bool admin = false;
     bool desynced = false;
@@ -80,11 +90,11 @@ public:
     int32_t redScore = 0;
     int32_t blueScore = 0;
     int32_t scoreLimit = 3;
-    int32_t timeLimit = 3;
+    int32_t timeLimit = 3; // minutes
     double timeElapsed = 0.0;
-    int32_t matchState = 0;
+    int32_t matchState = 0; // 0: KickOff, 1: InGame, 2: GoalScored, 3: GameOver
     int32_t goalTickCounter = 0;
-    int32_t pauseTickCounter = 0;
+    int32_t pauseTickCounter = 0; // 0: unpaused, 120: paused, 1..119: unpausing countdown
     int goalConcedingTeam = 1;
     bool teamsLocked = false;
 
@@ -92,8 +102,9 @@ public:
     uint8_t kickRate = 0;
     uint8_t kickMin = 2;
 
-    TeamColors teamColors[3];
+    TeamColors teamColors[3]; // 1: Red, 2: Blue
 
+    // Callbacks for sound and effects (only set on authoritative/sandbox world)
     std::function<void()> onKick;
     std::function<void(int scoringTeam)> onGoal;
     std::function<void(const BallKickEvent&)> onPlayerBallKick;
@@ -103,6 +114,7 @@ public:
 
     World cloneState() const;
     void deserialize(::BufferReader& sr);
+    void serialize(::BufferWriter& sw) const;
 
     void startGame();
     void stopGame();
@@ -131,4 +143,4 @@ private:
     void updatePlayerDisc(Player& p);
 };
 
-}
+} // namespace haxball

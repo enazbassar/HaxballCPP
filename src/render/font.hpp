@@ -45,7 +45,7 @@ private:
         float yOffset = 0.0f;
         float xAdvance = 0.0f;
     };
-    std::vector<GlyphInfo> glyphs;
+    std::vector<GlyphInfo> glyphs; // U+0020 to U+00FF (224 glyphs)
 };
 
-}
+} // namespace haxball

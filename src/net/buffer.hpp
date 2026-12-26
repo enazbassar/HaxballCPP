@@ -80,6 +80,15 @@ struct BufferWriter {
         }
     }
 
+    void writeOptionalStr(const std::optional<std::string>& s) {
+        if (!s.has_value()) {
+            writeVarInt(0);
+        } else {
+            writeVarInt((uint32_t)s->size() + 1);
+            buf.insert(buf.end(), s->begin(), s->end());
+        }
+    }
+
     void writeBytes(const uint8_t* p, size_t len) {
         buf.insert(buf.end(), p, p + len);
     }

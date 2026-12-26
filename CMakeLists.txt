@@ -38,14 +38,19 @@ set(SOURCES
     src/app.cpp
     src/ui/room_browser.cpp
     src/ui/cockpit_menu.cpp
+    src/ui/replay_analyzer.cpp
     src/render/font.cpp
     src/render/renderer.cpp
     src/audio/sound.cpp
     src/physics/stadium.cpp
     src/physics/world.cpp
     src/assist/tactical_assistant.cpp
+    src/bot/pro_bot_brain.cpp
     src/net/room_list.cpp
     src/net/haxball_client.cpp
+    src/net/haxball_server.cpp
+    src/game/real_soccer_25d.cpp
+    src/game/ldc_rules_engine.cpp
     ${imgui_SOURCE_DIR}/imgui.cpp
     ${imgui_SOURCE_DIR}/imgui_draw.cpp
     ${imgui_SOURCE_DIR}/imgui_tables.cpp

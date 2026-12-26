@@ -116,6 +116,65 @@ void World::deserialize(::BufferReader& sr) {
     teamColors[2].deserialize(sr);
 }
 
+void World::serialize(::BufferWriter& sw) const {
+    sw.writeOptStr(roomName.empty() ? nullptr : &roomName);
+    sw.writeU8(teamsLocked ? 1 : 0);
+    sw.writeI32BE(scoreLimit);
+    sw.writeI32BE(timeLimit);
+    sw.writeI16BE(kickBurst);
+    sw.writeU8(kickRate);
+    sw.writeU8(kickMin);
+
+    if (stadium) {
+        stadium->serialize(sw);
+    } else {
+        Stadium::createClassic()->serialize(sw);
+    }
+
+    sw.writeU8(hasMatch ? 1 : 0);
+    if (hasMatch) {
+        uint8_t discCount = static_cast<uint8_t>(std::min<size_t>(discs.size(), 255));
+        sw.writeU8(discCount);
+        for (uint8_t i = 0; i < discCount; ++i) {
+            discs[i].serialize(sw);
+        }
+
+        sw.writeI32BE(goalTickCounter);
+        sw.writeI32BE(matchState);
+        sw.writeI32BE(redScore);
+        sw.writeI32BE(blueScore);
+        sw.writeF64BE(timeElapsed);
+        sw.writeI32BE(pauseTickCounter);
+        sw.writeI8(static_cast<int8_t>(goalConcedingTeam));
+    }
+
+    uint8_t playerCount = static_cast<uint8_t>(std::min<size_t>(players.size(), 255));
+    sw.writeU8(playerCount);
+    for (uint8_t i = 0; i < playerCount; ++i) {
+        const auto& pl = players[i];
+        sw.writeU8(pl.admin ? 1 : 0);
+        sw.writeI32BE(pl.teamOrder);
+        sw.writeOptStr(pl.avatar.empty() ? nullptr : &pl.avatar);
+        sw.writeOptionalStr(pl.headlessAvatar);
+        sw.writeU8(pl.desynced ? 1 : 0);
+        sw.writeOptStr(pl.flag.empty() ? nullptr : &pl.flag);
+        sw.writeI32BE(pl.ping);
+        sw.writeOptStr(pl.name.empty() ? nullptr : &pl.name);
+        sw.writeI32BE(static_cast<int32_t>(pl.input));
+        sw.writeVarInt(pl.id);
+        sw.writeU8(pl.isKicking ? 1 : 0);
+        sw.writeI16BE(pl.kickRateCounter);
+        sw.writeU8(pl.kickCooldown);
+        sw.writeI8(static_cast<int8_t>(pl.team));
+        int16_t dIdx = (hasMatch && pl.discIndex >= 0 && pl.discIndex < (int)discs.size())
+            ? static_cast<int16_t>(pl.discIndex) : static_cast<int16_t>(-1);
+        sw.writeI16BE(dIdx);
+    }
+
+    teamColors[1].serialize(sw);
+    teamColors[2].serialize(sw);
+}
+
 void World::removePlayerDisc(Player& p) {
     if (p.discIndex >= 0 && p.discIndex < (int)discs.size()) {
         int removedIdx = p.discIndex;
@@ -510,6 +569,7 @@ void World::step(double dt) {
         U.damping = g.isKicking ? D.kickingDamping : D.damping;
     }
 
+    // Track previous positions of scoreable discs (cGroup & 128) without per-tick heap allocation
     struct ScoreDiscPrev {
         size_t idx;
         Vec2 prevPos;
@@ -530,7 +590,7 @@ void World::step(double dt) {
     stepPhysics(dt);
 
     switch (matchState) {
-        case 0: {
+        case 0: { // KickOff
             int32_t koMask = (goalConcedingTeam == 1) ? 8 : (goalConcedingTeam == 2) ? 16 : 0;
             for (auto& g : players) {
                 if (g.discIndex >= 0 && g.discIndex < (int)discs.size()) {
@@ -545,7 +605,7 @@ void World::step(double dt) {
             }
             break;
         }
-        case 1: {
+        case 1: { // InGame
             timeElapsed += 0.016666666666666666;
             for (auto& g : players) {
                 if (g.discIndex >= 0 && g.discIndex < (int)discs.size()) {
@@ -583,7 +643,7 @@ void World::step(double dt) {
             }
             break;
         }
-        case 2: {
+        case 2: { // GoalScored
             goalTickCounter--;
             if (goalTickCounter <= 0) {
                 if ((scoreLimit > 0 && (redScore >= scoreLimit || blueScore >= scoreLimit)) ||
@@ -596,7 +656,7 @@ void World::step(double dt) {
             }
             break;
         }
-        case 3: {
+        case 3: { // GameOver
             goalTickCounter--;
             if (goalTickCounter <= 0) {
                 stopGame();
@@ -609,6 +669,7 @@ void World::step(double dt) {
 void World::stepPhysics(double dt) {
     if (discs.empty() || !stadium) return;
 
+    // 1. Integrate positions & damping (exact port of eD)
     for (auto& d : discs) {
         double vx = d.speed.x;
         double vy = d.speed.y;
@@ -622,8 +683,12 @@ void World::stepPhysics(double dt) {
     const auto& segments = stadium->segments;
     const auto& vertices = stadium->vertices;
     const auto& joints = stadium->joints;
+    const auto& colPlanes = stadium->collidablePlaneIndices;
+    const auto& colSegs = stadium->collidableSegmentIndices;
+    const auto& colVerts = stadium->collidableVertexIndices;
     const int numVertices = static_cast<int>(vertices.size());
 
+    // 2. Per-disc collisions (Disc-Disc, Disc-Plane, Disc-Segment, Disc-Vertex)
     for (size_t V = 0; V < discs.size(); ++V) {
         auto& i = discs[V];
         double o = i.bCoef;
@@ -632,14 +697,19 @@ void World::stepPhysics(double dt) {
         int32_t X_group = i.cGroup;
         double J_invMass = i.invMass;
 
+        if (D_mask == 0 || X_group == 0) continue;
+
+        // Disc vs Disc
         for (size_t O = V + 1; O < discs.size(); ++O) {
             auto& B = discs[O];
+            if ((J_invMass + B.invMass) <= 0.0) continue;
             if ((B.cMask & X_group) != 0 && (B.cGroup & D_mask) != 0) {
                 double ux = i.pos.x - B.pos.x;
                 double vy = i.pos.y - B.pos.y;
-                double distSq = ux * ux + vy * vy;
                 double minDist = B.radius + t;
-                if (distSq > 0.0 && distSq <= minDist * minDist && (J_invMass + B.invMass) > 0.0) {
+                if (std::abs(ux) > minDist || std::abs(vy) > minDist) continue;
+                double distSq = ux * ux + vy * vy;
+                if (distSq > 0.0 && distSq <= minDist * minDist) {
                     double dist = std::sqrt(distSq);
                     ux /= dist;
                     vy /= dist;
@@ -667,8 +737,9 @@ void World::stepPhysics(double dt) {
         }
 
         if (J_invMass != 0.0) {
-
-            for (const auto& q : planes) {
+            // Disc vs Plane (pre-filtered collidable planes)
+            for (uint32_t pi : colPlanes) {
+                const auto& q = planes[pi];
                 if ((q.cMask & X_group) != 0 && (q.cGroup & D_mask) != 0) {
                     double H = q.normal.x;
                     double W = q.normal.y;
@@ -686,11 +757,16 @@ void World::stepPhysics(double dt) {
                 }
             }
 
-            for (const auto& q : segments) {
+            // Disc vs Segment (pre-filtered collidable segments + padded AABB reject)
+            for (uint32_t si : colSegs) {
+                const auto& q = segments[si];
                 if ((q.cMask & X_group) != 0 && (q.cGroup & D_mask) != 0) {
-                    double H = 0.0, W = 0.0, T = 0.0;
                     double gx = i.pos.x;
                     double by = i.pos.y;
+                    if (gx + t < q.minX || gx - t > q.maxX || by + t < q.minY || by - t > q.maxY) {
+                        continue;
+                    }
+                    double H = 0.0, W = 0.0, T = 0.0;
 
                     if (q.isArc && std::isfinite(q.curveF)) {
                         H = gx - q.center.x;
@@ -753,11 +829,15 @@ void World::stepPhysics(double dt) {
                 }
             }
 
+            // Disc vs Vertex (pre-filtered collidable vertices + fast axis reject)
             double radiusSq = t * t;
-            for (const auto& q : vertices) {
+            for (uint32_t vi : colVerts) {
+                const auto& q = vertices[vi];
                 if ((q.cMask & X_group) != 0 && (q.cGroup & D_mask) != 0) {
                     double s = i.pos.x - q.pos.x;
+                    if (std::abs(s) > t) continue;
                     double F = i.pos.y - q.pos.y;
+                    if (std::abs(F) > t) continue;
                     double distSq = s * s + F * F;
                     if (distSq > 0.0 && distSq <= radiusSq) {
                         double dist = std::sqrt(distSq);
@@ -778,6 +858,7 @@ void World::stepPhysics(double dt) {
         }
     }
 
+    // 3. Joints (2 iterations, exact port of eD)
     if (!joints.empty()) {
         for (int iter = 0; iter < 2; ++iter) {
             for (const auto& j : joints) {
@@ -839,4 +920,4 @@ void World::stepPhysics(double dt) {
     }
 }
 
-}
+} // namespace haxball

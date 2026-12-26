@@ -65,6 +65,7 @@ static std::vector<uint8_t> httpsGet(const std::string& host, const std::string&
     BIO_free_all(bio);
     SSL_CTX_free(ctx);
 
+    // Find end of HTTP headers (\r\n\r\n)
     size_t headerEnd = std::string::npos;
     for (size_t i = 0; i + 3 < resp.size(); ++i) {
         if (resp[i] == '\r' && resp[i+1] == '\n' && resp[i+2] == '\r' && resp[i+3] == '\n') {
@@ -80,6 +81,7 @@ static std::vector<uint8_t> httpsGet(const std::string& host, const std::string&
 
     std::string headerStr(reinterpret_cast<const char*>(resp.data()), headerEnd);
 
+    // Validate HTTP status (must be 200 OK)
     size_t firstLineEnd = headerStr.find("\r\n");
     std::string statusLine = (firstLineEnd != std::string::npos) ? headerStr.substr(0, firstLineEnd) : headerStr;
     if (statusLine.find("200") == std::string::npos) {
@@ -87,6 +89,7 @@ static std::vector<uint8_t> httpsGet(const std::string& host, const std::string&
         return {};
     }
 
+    // Verify content type is not HTML (e.g. Cloudflare challenge or error page)
     std::string lowerHeaders = headerStr;
     for (char& c : lowerHeaders) c = static_cast<char>(std::tolower(c));
     if (lowerHeaders.find("content-type: text/html") != std::string::npos) {
@@ -101,6 +104,7 @@ std::vector<RoomInfo> fetchRoomList() {
     std::vector<RoomInfo> rooms;
     std::vector<uint8_t> body;
 
+    // Retry up to 3 times with exponential backoff on transient network failure
     for (int attempt = 0; attempt < 3; ++attempt) {
         body = httpsGet("www.haxball.com", "/rs/api/list");
         if (!body.empty()) break;
@@ -117,7 +121,7 @@ std::vector<RoomInfo> fetchRoomList() {
     try {
         BufferReader r(body.data(), body.size());
         if (r.remaining() < 1) return rooms;
-        r.readU8();
+        r.readU8(); // skip version byte
 
         while (r.remaining() >= 4) {
             uint16_t idLen = r.readU16BE();
@@ -139,7 +143,7 @@ std::vector<RoomInfo> fetchRoomList() {
 
             BufferReader dr(dBytes.data(), dBytes.size());
             if (dr.remaining() < 2) continue;
-            dr.readU16LE();
+            dr.readU16LE(); // version
 
             if (dr.remaining() < 1) continue;
             uint8_t nameLen = dr.readU8();
@@ -148,7 +152,7 @@ std::vector<RoomInfo> fetchRoomList() {
             std::string name(reinterpret_cast<const char*>(nameB.data()), nameB.size());
 
             uint8_t flagLen = dr.readU8();
-
+            // Remaining must cover flagLen + lat(4) + lon(4) + pass(1) + maxP(1) + p(1) = flagLen + 11
             if (dr.remaining() < static_cast<size_t>(flagLen) + 11) continue;
             auto flagB = dr.readBytes(flagLen);
             std::string flag(reinterpret_cast<const char*>(flagB.data()), flagB.size());
@@ -178,4 +182,4 @@ std::vector<RoomInfo> fetchRoomList() {
     return rooms;
 }
 
-}
+} // namespace haxball

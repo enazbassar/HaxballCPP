@@ -107,7 +107,7 @@ public:
     }
 
     bool loadFromKey(const std::string& keyStr) {
-
+        // format: "idkey.X.Y.D"
         size_t p1 = keyStr.find('.');
         if (p1 == std::string::npos || keyStr.substr(0, p1) != "idkey") return false;
         size_t p2 = keyStr.find('.', p1 + 1);

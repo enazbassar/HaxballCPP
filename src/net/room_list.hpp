@@ -20,4 +20,4 @@ struct RoomInfo {
 
 std::vector<RoomInfo> fetchRoomList();
 
-}
+} // namespace haxball

@@ -15,7 +15,7 @@ static SDL_Color u32ToColor(uint32_t c, uint8_t alpha = 255) {
 }
 
 static const char* kQuickEmojis[14] = {
-    "⚽", "🔥", "👑", "🐐", "💎", "⚡", "💀", "🥶", "😎", "🎯", "🏆", "🤡", "😂", "❤️"
+    "⚫", "🌑", "🔴", "🔵", "🟢", "🟣", "⚡", "⚔️", "🛸", "🚀", "🌌", "⛰️", "🤖", "💀"
 };
 
 GameRenderer::GameRenderer() {}
@@ -79,7 +79,7 @@ void GameRenderer::applyZoomPreset(int presetIdx) {
 
 int GameRenderer::getEffectiveFieldRotation(int localPlayerTeam) const {
     if (settings.fieldRotation == 4) {
-
+        // Auto Vertical (Always Attack Up): Red(1) attacks +X -> rot 1 (90 CCW); Blue(2) attacks -X -> rot 3 (90 CW)
         return (localPlayerTeam == 2) ? 3 : 1;
     }
     return ((settings.fieldRotation % 4) + 4) % 4;
@@ -98,26 +98,28 @@ uint32_t GameRenderer::remapInputForRotation(uint32_t screenKeyMask, int localPl
     int rot = getEffectiveFieldRotation(localPlayerTeam);
     if (rot == 0) return screenKeyMask;
 
-    uint32_t out = screenKeyMask & ~15u;
+    uint32_t out = screenKeyMask & ~15u; // Preserve kick bit (16)
     bool up    = (screenKeyMask & 1) != 0;
     bool down  = (screenKeyMask & 2) != 0;
     bool left  = (screenKeyMask & 4) != 0;
     bool right = (screenKeyMask & 8) != 0;
 
     if (rot == 1) {
-
+        // 90° CCW Vertical (Red Bottom / Blue Top):
+        // Screen Up -> World +X (8), Screen Down -> World -X (4), Screen Left -> World -Y (1), Screen Right -> World +Y (2)
         if (up)    out |= 8;
         if (down)  out |= 4;
         if (left)  out |= 1;
         if (right) out |= 2;
     } else if (rot == 2) {
-
+        // 180° Flipped Horizontal:
         if (up)    out |= 2;
         if (down)  out |= 1;
         if (left)  out |= 8;
         if (right) out |= 4;
     } else if (rot == 3) {
-
+        // 90° CW Vertical (Blue Bottom / Red Top):
+        // Screen Up -> World -X (4), Screen Down -> World +X (8), Screen Left -> World +Y (2), Screen Right -> World -Y (1)
         if (up)    out |= 4;
         if (down)  out |= 8;
         if (left)  out |= 2;
@@ -139,11 +141,16 @@ void GameRenderer::addChatMessage(const std::string& sender, const std::string& 
     msg.age = 0.0f;
     chatMessages.push_back(std::move(msg));
     if (chatMessages.size() > 120) chatMessages.pop_front();
-    chatScrollOffset = 0;
+    if (chatScrollOffset > 0) {
+        int maxVisibleLines = isChatOpen ? 10 : 6;
+        int maxScroll = std::max(0, static_cast<int>(chatMessages.size()) - maxVisibleLines);
+        chatScrollOffset = std::min(chatScrollOffset + 1, maxScroll);
+    }
 }
 
 void GameRenderer::addAnnouncement(const std::string& text, uint32_t color, uint8_t style) {
     std::lock_guard<std::mutex> lock(chatMutex);
+    int added = 0;
     size_t start = 0;
     while (start <= text.size()) {
         size_t nl = text.find('\n', start);
@@ -158,11 +165,32 @@ void GameRenderer::addAnnouncement(const std::string& text, uint32_t color, uint
             msg.age = 0.0f;
             chatMessages.push_back(std::move(msg));
             if (chatMessages.size() > 120) chatMessages.pop_front();
+            ++added;
         }
         if (nl == std::string::npos) break;
         start = nl + 1;
     }
+    if (chatScrollOffset > 0 && added > 0) {
+        int maxVisibleLines = isChatOpen ? 10 : 6;
+        int maxScroll = std::max(0, static_cast<int>(chatMessages.size()) - maxVisibleLines);
+        chatScrollOffset = std::min(chatScrollOffset + added, maxScroll);
+    }
+}
+
+void GameRenderer::clearChat() {
+    std::lock_guard<std::mutex> lock(chatMutex);
+    chatMessages.clear();
     chatScrollOffset = 0;
+}
+
+std::string GameRenderer::getFullChatLogText() const {
+    std::lock_guard<std::mutex> lock(chatMutex);
+    std::string out;
+    for (const auto& m : chatMessages) {
+        if (!out.empty()) out += "\n";
+        out += m.isAnnouncement ? m.text : (m.sender + ": " + m.text);
+    }
+    return out;
 }
 
 void GameRenderer::spawnKickRipple(const Vec2& pos, SDL_Color col) {
@@ -192,6 +220,7 @@ void GameRenderer::update(double dt, int currentPingMs) {
         if (pingHistory.size() > 60) pingHistory.pop_front();
     }
 
+    // Update Kick Ripples
     for (auto it = kickRipples.begin(); it != kickRipples.end();) {
         it->age += static_cast<float>(dt);
         if (it->age >= it->maxAge) it = kickRipples.erase(it);
@@ -205,9 +234,9 @@ Vec2 GameRenderer::worldToScreen(const Vec2& worldPos, int screenW, int screenH)
     double rx = dx;
     double ry = dy;
     switch (activeRotation) {
-        case 1: rx =  dy; ry = -dx; break;
-        case 2: rx = -dx; ry = -dy; break;
-        case 3: rx = -dy; ry =  dx; break;
+        case 1: rx =  dy; ry = -dx; break; // 90° CCW: World +X is Screen Up (-Y)
+        case 2: rx = -dx; ry = -dy; break; // 180°
+        case 3: rx = -dy; ry =  dx; break; // 90° CW:  World -X is Screen Up (-Y)
         default: break;
     }
     return Vec2(screenW * 0.5 + rx, screenH * 0.5 + ry);
@@ -226,6 +255,11 @@ Vec2 GameRenderer::screenToWorld(const Vec2& screenPos, int screenW, int screenH
     }
     return Vec2(cameraPos.x + dx, cameraPos.y + dy);
 }
+
+// ============================================================================
+// Anti-Aliased Hardware-Accelerated Vector Primitives (SDL_RenderGeometry)
+// Optimized with precomputed unit-circle LUTs & zero-alloc scratch buffers
+// ============================================================================
 
 static const std::vector<SDL_FPoint>& getUnitCircleLUT(int segments) {
     segments = std::clamp(segments, 12, 128);
@@ -407,14 +441,19 @@ void GameRenderer::drawAAArc(SDL_Renderer* renderer, float cx, float cy, float r
     indices.reserve(steps * 18);
 
     const float da = (a1 - a0) / static_cast<float>(steps);
+    const float dCos = std::cos(da);
+    const float dSin = std::sin(da);
+    float cs = std::cos(a0);
+    float sn = std::sin(a0);
     for (int i = 0; i <= steps; ++i) {
-        float a = a0 + da * static_cast<float>(i);
-        float cs = std::cos(a);
-        float sn = std::sin(a);
         verts.push_back({{cx + cs * r0, cy + sn * r0}, trans, {0, 0}});
         verts.push_back({{cx + cs * r1, cy + sn * r1}, color, {0, 0}});
         verts.push_back({{cx + cs * r2, cy + sn * r2}, color, {0, 0}});
         verts.push_back({{cx + cs * r3, cy + sn * r3}, trans, {0, 0}});
+        float ncs = cs * dCos - sn * dSin;
+        float nsn = sn * dCos + cs * dSin;
+        cs = ncs;
+        sn = nsn;
     }
 
     auto addQuad = [&](int vA0, int vB0, int vA1, int vB1) {
@@ -439,6 +478,7 @@ void GameRenderer::drawRoundedRect(SDL_Renderer* renderer, float x, float y, flo
 
     r = std::clamp(r, 0.0f, std::min(w, h) * 0.5f);
 
+    // Ultra-fast path for sharp filled rectangles without borders (mowing stripes, bars, etc.)
     if (r <= 0.5f && (borderCol.a == 0 || borderWidth <= 0.1f)) {
         if (fillCol.a > 0) {
             SDL_Vertex v[4] = {
@@ -458,6 +498,7 @@ void GameRenderer::drawRoundedRect(SDL_Renderer* renderer, float x, float y, flo
     perimeter.clear();
     perimeter.reserve(cornerSegs * 4 + 4);
 
+    // Precomputed quarter-circle trig for 8 corner segments (eliminates 36 cos/sin per rounded rect!)
     static const float qCos[9] = {
         1.0000000f, 0.9807853f, 0.9238795f, 0.8314696f, 0.7071068f,
         0.5555702f, 0.3826834f, 0.1950903f, 0.0000000f
@@ -469,13 +510,13 @@ void GameRenderer::drawRoundedRect(SDL_Renderer* renderer, float x, float y, flo
 
     if (r > 0.5f) {
         if (cornerSegs == 8) {
-
+            // Top-right (-pi/2 .. 0): cos = sin(t), sin = -cos(t)
             for (int i = 0; i <= 8; ++i) perimeter.push_back({x + w - r + qSin[i] * r, y + r - qCos[i] * r});
-
+            // Bottom-right (0 .. pi/2): cos = cos(t), sin = sin(t)
             for (int i = 0; i <= 8; ++i) perimeter.push_back({x + w - r + qCos[i] * r, y + h - r + qSin[i] * r});
-
+            // Bottom-left (pi/2 .. pi): cos = -sin(t), sin = cos(t)
             for (int i = 0; i <= 8; ++i) perimeter.push_back({x + r - qSin[i] * r, y + h - r + qCos[i] * r});
-
+            // Top-left (pi .. 3pi/2): cos = -cos(t), sin = -sin(t)
             for (int i = 0; i <= 8; ++i) perimeter.push_back({x + r - qCos[i] * r, y + r - qSin[i] * r});
         } else {
             perimeter.push_back({x + w - r, y});
@@ -515,6 +556,7 @@ void GameRenderer::drawRoundedRect(SDL_Renderer* renderer, float x, float y, flo
         SDL_RenderGeometry(renderer, nullptr, verts.data(), (int)verts.size(), indices.data(), (int)indices.size());
     }
 
+    // Batch entire border into ONE SDL_RenderGeometry call (replaces up to 36 draw calls!)
     if (borderCol.a > 0 && borderWidth > 0.1f) {
         verts.clear();
         indices.clear();
@@ -609,6 +651,10 @@ void GameRenderer::drawStripedPlayerDisc(SDL_Renderer* renderer, float cx, float
     }
 }
 
+// ============================================================================
+// Camera & World Rendering
+// ============================================================================
+
 void GameRenderer::updateCamera(const World& world, uint32_t myPlayerId, int screenW, int screenH, double dt) {
     if (!world.stadium || !world.hasMatch) {
         cameraPos = Vec2(0.0, 0.0);
@@ -616,7 +662,7 @@ void GameRenderer::updateCamera(const World& world, uint32_t myPlayerId, int scr
     }
 
     const auto& st = *world.stadium;
-
+    // When rotated 90° or 270°, screenW corresponds to world Y span and screenH corresponds to world X span!
     bool isVert = (activeRotation == 1 || activeRotation == 3);
     double viewW = (isVert ? screenH : screenW) / zoom;
     double viewH = (isVert ? screenW : screenH) / zoom;
@@ -662,14 +708,10 @@ void GameRenderer::updateCamera(const World& world, uint32_t myPlayerId, int scr
         }
     }
 
-    double smoothFactor = std::clamp(static_cast<double>(settings.cameraSmoothness), 0.05, 1.0);
-    if (smoothFactor >= 0.98) {
-        cameraPos = target;
-    } else {
-        double t = std::min(1.0, 60.0 * dt * smoothFactor);
-        cameraPos.x += (target.x - cameraPos.x) * t;
-        cameraPos.y += (target.y - cameraPos.y) * t;
-    }
+    // Framerate-independent HaxBall default 5% camera glide (smoothly filters 60Hz tick/extrap micro-corrections)
+    double t = 1.0 - std::pow(1.0 - 0.05, std::max(0.0, 60.0 * dt));
+    cameraPos.x += (target.x - cameraPos.x) * t;
+    cameraPos.y += (target.y - cameraPos.y) * t;
 
     if (viewW > 2.0 * st.width) {
         cameraPos.x = 0.0;
@@ -702,9 +744,10 @@ void GameRenderer::renderWorld(SDL_Renderer* renderer, const World& world, uint3
     }
     activeRotation = getEffectiveFieldRotation(myTeam);
 
+    // Record ball trail positions & track last team that touched the ball
     if (world.hasMatch && !world.discs.empty()) {
         const auto& ball = world.discs[0];
-
+        // Check if any player disc is currently touching or just kicked the ball
         for (const auto& pl : world.players) {
             if (pl.discIndex >= 0 && pl.discIndex < (int)world.discs.size()) {
                 const auto& pDisc = world.discs[pl.discIndex];
@@ -730,6 +773,7 @@ void GameRenderer::renderWorld(SDL_Renderer* renderer, const World& world, uint3
         lastBallTouchTeam = 0;
     }
 
+    // Trigger animated banner on state transitions
     if (world.matchState != prevMatchState) {
         if (world.matchState == 2) {
             bannerAnimTimer = 2.3;
@@ -760,6 +804,7 @@ void GameRenderer::renderWorld(SDL_Renderer* renderer, const World& world, uint3
 
     updateCamera(world, myPlayerId, screenW, screenH, dt);
 
+    // Determine outer background clear color from Pitch Theme
     uint32_t bgCol = world.stadium ? world.stadium->bgColor : 0x718C5A;
     if ((int32_t)bgCol < 0) bgCol = 0x718C5A;
     if (settings.pitchTheme == 1) bgCol = 0x678252;
@@ -779,6 +824,8 @@ void GameRenderer::renderWorld(SDL_Renderer* renderer, const World& world, uint3
         drawTacticalOverlay(renderer, world, myPlayerId, screenW, screenH);
         drawDiscs(renderer, world, myPlayerId, screenW, screenH);
 
+        // Real Server Position (Ghost Desync Visualizer):
+        // Renders an authoritative ghost outline of your disc at realWorld coordinates
         if (settings.showDesyncGhost && realWorld && !realWorld->discs.empty()) {
             if (const auto* me = realWorld->getPlayer(myPlayerId)) {
                 if (me->discIndex >= 0 && me->discIndex < (int)realWorld->discs.size()) {
@@ -786,6 +833,7 @@ void GameRenderer::renderWorld(SDL_Renderer* renderer, const World& world, uint3
                     Vec2 gsp = worldToScreen(realDisc.pos, screenW, screenH);
                     float gRadius = static_cast<float>(realDisc.radius * zoom);
 
+                    // Semi-transparent amber ghost with neon border (no text)
                     SDL_Color ghostFill = {245, 158, 11, 45};
                     SDL_Color ghostBorder = {245, 158, 11, 220};
                     drawAACircleFilled(renderer, (float)gsp.x, (float)gsp.y, gRadius, ghostFill, 32);
@@ -798,7 +846,7 @@ void GameRenderer::renderWorld(SDL_Renderer* renderer, const World& world, uint3
     }
 
     drawHUD(renderer, world, myPlayerId, pingMs, maxPingMs, fps, screenW, screenH);
-    drawChat(renderer, screenW, screenH);
+    drawChat(renderer, world, screenW, screenH);
 
     if (!world.hasMatch || showRoomMenu) {
         drawRoomLobbyModal(renderer, world, myPlayerId, screenW, screenH, isSandbox);
@@ -809,6 +857,7 @@ void GameRenderer::renderWorld(SDL_Renderer* renderer, const World& world, uint3
 }
 
 void GameRenderer::drawPitch(SDL_Renderer* renderer, const Stadium& stadium, int screenW, int screenH) {
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
     float lineW = std::max(1.8f, 3.0f * zoom);
     float rotRad = getRotationRadians();
 
@@ -819,6 +868,104 @@ void GameRenderer::drawPitch(SDL_Renderer* renderer, const Stadium& stadium, int
     if (effTheme == 0) {
         effTheme = (stadium.bgType == 2) ? 2 : 1;
     }
+
+    // Batched untextured geometry buffer for mowing stripes + pitch lines + ALL stadium segments & arcs!
+    thread_local std::vector<SDL_Vertex> batchVerts;
+    thread_local std::vector<int> batchIndices;
+    batchVerts.clear();
+    batchIndices.clear();
+
+    auto appendQuad = [&](float x, float y, float w, float h, SDL_Color col) {
+        if (w <= 0.0f || h <= 0.0f || col.a == 0) return;
+        int b = static_cast<int>(batchVerts.size());
+        batchVerts.push_back({{x,     y},     col, {0, 0}});
+        batchVerts.push_back({{x + w, y},     col, {0, 0}});
+        batchVerts.push_back({{x + w, y + h}, col, {0, 0}});
+        batchVerts.push_back({{x,     y + h}, col, {0, 0}});
+        batchIndices.push_back(b + 0); batchIndices.push_back(b + 1); batchIndices.push_back(b + 2);
+        batchIndices.push_back(b + 0); batchIndices.push_back(b + 2); batchIndices.push_back(b + 3);
+    };
+
+    auto appendAALine = [&](float x0, float y0, float x1, float y1, float thickness, SDL_Color col) {
+        float dx = x1 - x0;
+        float dy = y1 - y0;
+        float lenSq = dx * dx + dy * dy;
+        if (lenSq < 0.01f) return;
+        float invLen = 1.0f / std::sqrt(lenSq);
+        float nx = -dy * invLen;
+        float ny =  dx * invLen;
+        float halfT = std::max(0.5f, thickness * 0.5f);
+        float feather = 1.0f;
+        SDL_Color trans = {col.r, col.g, col.b, 0};
+
+        int b = static_cast<int>(batchVerts.size());
+        batchVerts.push_back({{x0 + nx * (halfT + feather), y0 + ny * (halfT + feather)}, trans, {0, 0}});
+        batchVerts.push_back({{x0 + nx * halfT,             y0 + ny * halfT},             col,   {0, 0}});
+        batchVerts.push_back({{x0 - nx * halfT,             y0 - ny * halfT},             col,   {0, 0}});
+        batchVerts.push_back({{x0 - nx * (halfT + feather), y0 - ny * (halfT + feather)}, trans, {0, 0}});
+
+        batchVerts.push_back({{x1 + nx * (halfT + feather), y1 + ny * (halfT + feather)}, trans, {0, 0}});
+        batchVerts.push_back({{x1 + nx * halfT,             y1 + ny * halfT},             col,   {0, 0}});
+        batchVerts.push_back({{x1 - nx * halfT,             y1 - ny * halfT},             col,   {0, 0}});
+        batchVerts.push_back({{x1 - nx * (halfT + feather), y1 - ny * (halfT + feather)}, trans, {0, 0}});
+
+        batchIndices.push_back(b + 0); batchIndices.push_back(b + 1); batchIndices.push_back(b + 4);
+        batchIndices.push_back(b + 4); batchIndices.push_back(b + 1); batchIndices.push_back(b + 5);
+        batchIndices.push_back(b + 1); batchIndices.push_back(b + 2); batchIndices.push_back(b + 5);
+        batchIndices.push_back(b + 5); batchIndices.push_back(b + 2); batchIndices.push_back(b + 6);
+        batchIndices.push_back(b + 2); batchIndices.push_back(b + 3); batchIndices.push_back(b + 6);
+        batchIndices.push_back(b + 6); batchIndices.push_back(b + 3); batchIndices.push_back(b + 7);
+    };
+
+    auto appendAAArc = [&](float cx, float cy, float radius, float startAngle, float endAngle, bool increasingAngle, float thickness, SDL_Color col) {
+        if (radius <= 0.5f || !std::isfinite(radius) || !std::isfinite(startAngle) || !std::isfinite(endAngle)) return;
+        constexpr float kTwoPi = 2.0f * static_cast<float>(M_PI);
+        float a0 = startAngle;
+        float a1 = endAngle;
+        if (increasingAngle) {
+            if (a1 < a0) a1 += kTwoPi * std::ceil((a0 - a1) / kTwoPi);
+        } else {
+            if (a1 > a0) a1 -= kTwoPi * std::ceil((a1 - a0) / kTwoPi);
+        }
+        float sweep = std::abs(a1 - a0);
+        int steps = std::clamp(static_cast<int>(sweep * std::sqrt(radius) * 1.5f), 10, 72);
+
+        float halfT = std::max(0.5f, thickness * 0.5f);
+        float feather = 1.0f;
+        float r0 = std::max(0.0f, radius - halfT - feather);
+        float r1 = std::max(0.0f, radius - halfT);
+        float r2 = radius + halfT;
+        float r3 = radius + halfT + feather;
+        SDL_Color trans = {col.r, col.g, col.b, 0};
+
+        int baseV = static_cast<int>(batchVerts.size());
+        const float da = (a1 - a0) / static_cast<float>(steps);
+        const float dCos = std::cos(da);
+        const float dSin = std::sin(da);
+        float cs = std::cos(a0);
+        float sn = std::sin(a0);
+        for (int i = 0; i <= steps; ++i) {
+            batchVerts.push_back({{cx + cs * r0, cy + sn * r0}, trans, {0, 0}});
+            batchVerts.push_back({{cx + cs * r1, cy + sn * r1}, col,   {0, 0}});
+            batchVerts.push_back({{cx + cs * r2, cy + sn * r2}, col,   {0, 0}});
+            batchVerts.push_back({{cx + cs * r3, cy + sn * r3}, trans, {0, 0}});
+            float ncs = cs * dCos - sn * dSin;
+            float nsn = sn * dCos + cs * dSin;
+            cs = ncs;
+            sn = nsn;
+        }
+        auto addQ = [&](int vA0, int vB0, int vA1, int vB1) {
+            batchIndices.push_back(vA0); batchIndices.push_back(vB0); batchIndices.push_back(vA1);
+            batchIndices.push_back(vA1); batchIndices.push_back(vB0); batchIndices.push_back(vB1);
+        };
+        for (int i = 0; i < steps; ++i) {
+            int b0 = baseV + i * 4;
+            int b1 = baseV + (i + 1) * 4;
+            addQ(b0 + 0, b0 + 1, b1 + 0, b1 + 1);
+            addQ(b0 + 1, b0 + 2, b1 + 1, b1 + 2);
+            addQ(b0 + 2, b0 + 3, b1 + 2, b1 + 3);
+        }
+    };
 
     if ((stadium.bgType >= 1 || settings.pitchTheme > 0) && bgW > 0.0 && bgH > 0.0) {
         Vec2 c0 = worldToScreen(Vec2(-bgW, -bgH), screenW, screenH);
@@ -835,50 +982,185 @@ void GameRenderer::drawPitch(SDL_Renderer* renderer, const Stadium& stadium, int
         SDL_Color stripeAlt = u32ToColor(0x698253);
         SDL_Color lineCol = u32ToColor(0xC7E6BD);
 
-        if (effTheme == 2) {
+        if (effTheme == 2) { // Ice Hockey
             turfFill = {205, 222, 238, 255};
             stripeAlt = {196, 215, 232, 255};
             lineCol = u32ToColor(0xE9CC6E);
-        } else if (effTheme == 3) {
+        } else if (effTheme == 3) { // Midnight Neon Cyber
             turfFill = {16, 22, 38, 255};
             stripeAlt = {20, 28, 48, 255};
             lineCol = {0, 235, 255, 215};
-        } else if (effTheme == 4) {
+        } else if (effTheme == 4) { // Street Futsal Asphalt
             turfFill = {46, 52, 64, 255};
             stripeAlt = {52, 58, 72, 255};
             lineCol = {245, 195, 75, 230};
-        } else if (effTheme == 5) {
+        } else if (effTheme == 5) { // Royal Gold Arena
             turfFill = {44, 62, 46, 255};
             stripeAlt = {38, 55, 40, 255};
             lineCol = {255, 215, 95, 240};
         }
 
-        drawRoundedRect(renderer, minX, minY, pw, ph, cr, turfFill);
-
-        constexpr int kNumStripes = 12;
-        for (int s = 0; s < kNumStripes; s += 2) {
-            double xA = -bgW + (2.0 * bgW * s) / kNumStripes;
-            double xB = -bgW + (2.0 * bgW * (s + 1)) / kNumStripes;
-            Vec2 s0 = worldToScreen(Vec2(xA, -bgH), screenW, screenH);
-            Vec2 s1 = worldToScreen(Vec2(xB,  bgH), screenW, screenH);
-            float sx = static_cast<float>(std::min(s0.x, s1.x));
-            float sy = static_cast<float>(std::min(s0.y, s1.y));
-            float sw = static_cast<float>(std::abs(s1.x - s0.x));
-            float sh = static_cast<float>(std::abs(s1.y - s0.y));
-            drawRoundedRect(renderer, sx, sy, sw, sh, 0.0f, stripeAlt);
+        if (settings.pitchCustomColors) {
+            turfFill = u32ToColor(settings.pitchBaseColor);
+            stripeAlt = u32ToColor(settings.pitchAltColor);
+            lineCol = u32ToColor(settings.pitchLineColor);
         }
 
+        // Base pitch fill
+        drawRoundedRect(renderer, minX, minY, pw, ph, cr, turfFill);
+
+        const int pattern = std::clamp(settings.pitchPattern, 0, 5);
+        const double cellSize = static_cast<double>(std::clamp(settings.pitchGridSize, 32.0f, 160.0f));
+        const float patOp = std::clamp(settings.pitchGridOpacity, 0.0f, 0.85f);
+
+        auto appendWorldQuad = [&](double wx0, double wy0, double wx1, double wy1, SDL_Color col) {
+            if (col.a == 0) return;
+            Vec2 q0 = worldToScreen(Vec2(wx0, wy0), screenW, screenH);
+            Vec2 q1 = worldToScreen(Vec2(wx1, wy0), screenW, screenH);
+            Vec2 q2 = worldToScreen(Vec2(wx1, wy1), screenW, screenH);
+            Vec2 q3 = worldToScreen(Vec2(wx0, wy1), screenW, screenH);
+            float qMinX = static_cast<float>(std::min({q0.x, q1.x, q2.x, q3.x}));
+            float qMaxX = static_cast<float>(std::max({q0.x, q1.x, q2.x, q3.x}));
+            float qMinY = static_cast<float>(std::min({q0.y, q1.y, q2.y, q3.y}));
+            float qMaxY = static_cast<float>(std::max({q0.y, q1.y, q2.y, q3.y}));
+            if (qMaxX < -2.0f || qMinX > screenW + 2.0f || qMaxY < -2.0f || qMinY > screenH + 2.0f) return;
+            int b = static_cast<int>(batchVerts.size());
+            batchVerts.push_back({{(float)q0.x, (float)q0.y}, col, {0, 0}});
+            batchVerts.push_back({{(float)q1.x, (float)q1.y}, col, {0, 0}});
+            batchVerts.push_back({{(float)q2.x, (float)q2.y}, col, {0, 0}});
+            batchVerts.push_back({{(float)q3.x, (float)q3.y}, col, {0, 0}});
+            batchIndices.push_back(b + 0); batchIndices.push_back(b + 1); batchIndices.push_back(b + 2);
+            batchIndices.push_back(b + 0); batchIndices.push_back(b + 2); batchIndices.push_back(b + 3);
+        };
+
+        // Pattern 0: Classic Vertical Mowing Stripes
+        if (pattern == 0) {
+            constexpr int kNumStripes = 12;
+            for (int s = 0; s < kNumStripes; s += 2) {
+                double xA = -bgW + (2.0 * bgW * s) / kNumStripes;
+                double xB = -bgW + (2.0 * bgW * (s + 1)) / kNumStripes;
+                appendWorldQuad(xA, -bgH, xB, bgH, stripeAlt);
+            }
+        }
+
+        // Pattern 1 (Checker) or Pattern 3 (Grid+): World-space alternating checkerboard centered at (0,0)
+        if (pattern == 1 || pattern == 3) {
+            SDL_Color chkCol = stripeAlt;
+            if (pattern == 3) {
+                chkCol.a = static_cast<uint8_t>(std::clamp(patOp * 255.0f * 0.75f, 18.0f, 140.0f));
+            }
+            int ixStart = static_cast<int>(std::floor(-bgW / cellSize));
+            int ixEnd   = static_cast<int>(std::ceil(bgW / cellSize));
+            int iyStart = static_cast<int>(std::floor(-bgH / cellSize));
+            int iyEnd   = static_cast<int>(std::ceil(bgH / cellSize));
+            for (int iy = iyStart; iy < iyEnd; ++iy) {
+                double y0 = std::max(-bgH, iy * cellSize);
+                double y1 = std::min( bgH, (iy + 1) * cellSize);
+                if (y1 <= y0) continue;
+                for (int ix = ixStart; ix < ixEnd; ++ix) {
+                    if (((ix + iy) & 1) != 0) continue;
+                    double x0 = std::max(-bgW, ix * cellSize);
+                    double x1 = std::min( bgW, (ix + 1) * cellSize);
+                    if (x1 <= x0) continue;
+                    appendWorldQuad(x0, y0, x1, y1, chkCol);
+                }
+            }
+        }
+
+        // Pattern 2 (Grid) or Pattern 3 (Grid+): Crisp tactical coordinate grid centered at (0,0)
+        if ((pattern == 2 || pattern == 3) && patOp > 0.01f) {
+            SDL_Color gridCol = {lineCol.r, lineCol.g, lineCol.b,
+                                 static_cast<uint8_t>(std::clamp(patOp * 255.0f, 0.0f, 220.0f))};
+            float gridThick = std::max(0.85f, 1.15f * zoom);
+            int ixMax = static_cast<int>(std::floor((bgW - 1.0) / cellSize));
+            for (int ix = -ixMax; ix <= ixMax; ++ix) {
+                if (ix == 0) continue; // Center line drawn right below
+                double x = ix * cellSize;
+                Vec2 p0 = worldToScreen(Vec2(x, -bgH), screenW, screenH);
+                Vec2 p1 = worldToScreen(Vec2(x,  bgH), screenW, screenH);
+                appendAALine((float)p0.x, (float)p0.y, (float)p1.x, (float)p1.y, gridThick, gridCol);
+            }
+            int iyMax = static_cast<int>(std::floor((bgH - 1.0) / cellSize));
+            for (int iy = -iyMax; iy <= iyMax; ++iy) {
+                if (iy == 0 && settings.pitchShowCrosshair) continue;
+                double y = iy * cellSize;
+                Vec2 p0 = worldToScreen(Vec2(-bgW, y), screenW, screenH);
+                Vec2 p1 = worldToScreen(Vec2( bgW, y), screenW, screenH);
+                appendAALine((float)p0.x, (float)p0.y, (float)p1.x, (float)p1.y, gridThick, gridCol);
+            }
+        }
+
+        // Pattern 4: Minimalist Dot-Matrix intersections
+        if (pattern == 4 && patOp > 0.01f) {
+            SDL_Color dotCol = {lineCol.r, lineCol.g, lineCol.b,
+                                static_cast<uint8_t>(std::clamp(patOp * 255.0f * 1.45f, 0.0f, 235.0f))};
+            float dotHalf = std::max(1.2f, 2.0f * zoom);
+            int ixMax = static_cast<int>(std::floor((bgW - 10.0) / cellSize));
+            int iyMax = static_cast<int>(std::floor((bgH - 10.0) / cellSize));
+            for (int iy = -iyMax; iy <= iyMax; ++iy) {
+                double wy = iy * cellSize;
+                for (int ix = -ixMax; ix <= ixMax; ++ix) {
+                    double wx = ix * cellSize;
+                    Vec2 sp = worldToScreen(Vec2(wx, wy), screenW, screenH);
+                    if (sp.x < -4.0 || sp.x > screenW + 4.0 || sp.y < -4.0 || sp.y > screenH + 4.0) continue;
+                    appendQuad((float)sp.x - dotHalf, (float)sp.y - dotHalf, dotHalf * 2.0f, dotHalf * 2.0f, dotCol);
+                }
+            }
+        }
+
+        // Optional Pitch Thirds tactical guides (±1/3 of pitch width)
+        if (settings.pitchShowThirds) {
+            SDL_Color thirdCol = {lineCol.r, lineCol.g, lineCol.b,
+                                  static_cast<uint8_t>(std::clamp(lineCol.a * 0.42f, 40.0f, 140.0f))};
+            float thirdThick = std::max(1.0f, 1.5f * zoom);
+            for (double sign : {-1.0, 1.0}) {
+                double tx = sign * (bgW / 3.0);
+                Vec2 t0 = worldToScreen(Vec2(tx, -bgH), screenW, screenH);
+                Vec2 t1 = worldToScreen(Vec2(tx,  bgH), screenW, screenH);
+                appendAALine((float)t0.x, (float)t0.y, (float)t1.x, (float)t1.y, thirdThick, thirdCol);
+            }
+        }
+
+        // Optional horizontal center axis crosshair (y = 0)
+        if (settings.pitchShowCrosshair) {
+            SDL_Color axisCol = {lineCol.r, lineCol.g, lineCol.b,
+                                 static_cast<uint8_t>(std::clamp(lineCol.a * 0.48f, 50.0f, 150.0f))};
+            float axisThick = std::max(1.0f, 1.6f * zoom);
+            Vec2 a0 = worldToScreen(Vec2(-bgW, 0.0), screenW, screenH);
+            Vec2 a1 = worldToScreen(Vec2( bgW, 0.0), screenW, screenH);
+            appendAALine((float)a0.x, (float)a0.y, (float)a1.x, (float)a1.y, axisThick, axisCol);
+        }
+
+        if (!batchIndices.empty()) {
+            SDL_RenderGeometry(renderer, nullptr, batchVerts.data(), static_cast<int>(batchVerts.size()),
+                               batchIndices.data(), static_cast<int>(batchIndices.size()));
+            batchVerts.clear();
+            batchIndices.clear();
+        }
+
+        // Outer boundary border
         drawRoundedRect(renderer, minX, minY, pw, ph, cr, {0, 0, 0, 0}, lineCol, lineW);
 
+        // Center line (batched with segments below)
         Vec2 cTop = worldToScreen(Vec2(0.0, -bgH), screenW, screenH);
         Vec2 cBot = worldToScreen(Vec2(0.0,  bgH), screenW, screenH);
-        drawAALine(renderer, (float)cTop.x, (float)cTop.y, (float)cBot.x, (float)cBot.y, lineW, lineCol);
+        appendAALine((float)cTop.x, (float)cTop.y, (float)cBot.x, (float)cBot.y, lineW, lineCol);
 
+        // Center kickoff circle & spot
         double koRad = stadium.bgKickOffRadius > 1.0 ? stadium.bgKickOffRadius : 75.0;
         Vec2 center = worldToScreen(Vec2(0.0, 0.0), screenW, screenH);
-        drawAARing(renderer, (float)center.x, (float)center.y, (float)(koRad * zoom), lineW, lineCol, 48);
-        drawAACircleFilled(renderer, (float)center.x, (float)center.y, std::max(3.0f, 4.5f * zoom), lineCol, 20);
+        float koScreenR = static_cast<float>(koRad * zoom);
+        if (center.x + koScreenR >= -10.0 && center.x - koScreenR <= screenW + 10.0 &&
+            center.y + koScreenR >= -10.0 && center.y - koScreenR <= screenH + 10.0) {
+            drawAARing(renderer, (float)center.x, (float)center.y, koScreenR, lineW, lineCol, 48);
+            drawAACircleFilled(renderer, (float)center.x, (float)center.y, std::max(3.0f, 4.5f * zoom), lineCol, 20);
+        }
     }
+
+    // Batch all visible on-screen stadium segments (straight & curved arcs) into ONE SDL_RenderGeometry call!
+    const float cullMargin = lineW + 12.0f;
+    const float fW = static_cast<float>(screenW);
+    const float fH = static_cast<float>(screenH);
 
     for (const auto& seg : stadium.segments) {
         if (!seg.visible && !settings.showInvisibleSegments) continue;
@@ -889,29 +1171,57 @@ void GameRenderer::drawPitch(SDL_Renderer* renderer, const Stadium& stadium, int
         const auto& p0 = stadium.vertices[seg.v0].pos;
         const auto& p1 = stadium.vertices[seg.v1].pos;
         SDL_Color col = u32ToColor((uint32_t)seg.color, seg.visible ? 255 : 110);
-        if (settings.pitchTheme == 3 && seg.visible && seg.color == 0xC7E6BD) {
+        if (settings.pitchCustomColors && seg.visible && seg.color == 0xC7E6BD) {
+            col = u32ToColor(settings.pitchLineColor, 240);
+        } else if (settings.pitchTheme == 3 && seg.visible && seg.color == 0xC7E6BD) {
             col = {0, 235, 255, 230};
         }
 
         if (seg.isArc && std::isfinite(seg.curveF) && seg.arcRadius > 0.5) {
             Vec2 sc = worldToScreen(seg.center, screenW, screenH);
             float sr = static_cast<float>(seg.arcRadius * zoom);
+            if (sc.x + sr < -cullMargin || sc.x - sr > fW + cullMargin ||
+                sc.y + sr < -cullMargin || sc.y - sr > fH + cullMargin) {
+                continue;
+            }
             float a0 = static_cast<float>(std::atan2(p0.y - seg.center.y, p0.x - seg.center.x)) + rotRad;
             float a1 = static_cast<float>(std::atan2(p1.y - seg.center.y, p1.x - seg.center.x)) + rotRad;
-            drawAAArc(renderer, (float)sc.x, (float)sc.y, sr, a0, a1, seg.curveF > 0.0, lineW, col);
+            appendAAArc((float)sc.x, (float)sc.y, sr, a0, a1, seg.curveF > 0.0, lineW, col);
         } else {
             Vec2 sp0 = worldToScreen(p0, screenW, screenH);
             Vec2 sp1 = worldToScreen(p1, screenW, screenH);
-            drawAALine(renderer, (float)sp0.x, (float)sp0.y, (float)sp1.x, (float)sp1.y, lineW, col);
+            float minSx = static_cast<float>(std::min(sp0.x, sp1.x));
+            float maxSx = static_cast<float>(std::max(sp0.x, sp1.x));
+            float minSy = static_cast<float>(std::min(sp0.y, sp1.y));
+            float maxSy = static_cast<float>(std::max(sp0.y, sp1.y));
+            if (maxSx < -cullMargin || minSx > fW + cullMargin ||
+                maxSy < -cullMargin || minSy > fH + cullMargin) {
+                continue;
+            }
+            appendAALine((float)sp0.x, (float)sp0.y, (float)sp1.x, (float)sp1.y, lineW, col);
         }
+    }
+
+    if (!batchIndices.empty()) {
+        SDL_RenderGeometry(renderer, nullptr, batchVerts.data(), static_cast<int>(batchVerts.size()),
+                           batchIndices.data(), static_cast<int>(batchIndices.size()));
     }
 }
 
 void GameRenderer::drawFunEffectsUnder(SDL_Renderer* renderer, const World& world, int screenW, int screenH) {
-
+    // 1. Ball Trail Effect (batched into ONE SDL_RenderGeometry call!)
     if (settings.ballTrailStyle > 0 && ballTrailPositions.size() >= 2 && !world.discs.empty()) {
         float baseRadius = static_cast<float>(world.discs[0].radius * zoom);
         size_t n = ballTrailPositions.size();
+        constexpr int kTrailSegs = 16;
+        const auto& lut = getUnitCircleLUT(kTrailSegs);
+        thread_local std::vector<SDL_Vertex> verts;
+        thread_local std::vector<int> indices;
+        verts.clear();
+        indices.clear();
+        verts.reserve(n * (1 + kTrailSegs * 2));
+        indices.reserve(n * kTrailSegs * 9);
+
         for (size_t i = 0; i < n; ++i) {
             float frac = static_cast<float>(i + 1) / static_cast<float>(n);
             uint8_t alpha = static_cast<uint8_t>(frac * frac * settings.ballTrailOpacity * 175.0f);
@@ -931,23 +1241,18 @@ void GameRenderer::drawFunEffectsUnder(SDL_Renderer* renderer, const World& worl
                 }
             } else if (settings.ballTrailStyle == 2) {
                 if (lastBallTouchTeam == 1) {
-
                     c = {255, static_cast<uint8_t>(50 + frac * 45), static_cast<uint8_t>(75 + frac * 35), alpha};
                 } else if (lastBallTouchTeam == 2) {
-
                     c = {static_cast<uint8_t>(40 + frac * 40), static_cast<uint8_t>(160 + frac * 85), 255, alpha};
                 } else {
                     c = {0, 235, 255, alpha};
                 }
             } else if (settings.ballTrailStyle == 3) {
                 if (lastBallTouchTeam == 1) {
-
                     c = {255, static_cast<uint8_t>(20 + frac * 80), static_cast<uint8_t>(20 + frac * 40), alpha};
                 } else if (lastBallTouchTeam == 2) {
-
                     c = {static_cast<uint8_t>(30 + frac * 70), static_cast<uint8_t>(130 + frac * 115), 255, alpha};
                 } else {
-
                     c = {255, static_cast<uint8_t>(60 + frac * 175), static_cast<uint8_t>(20 + frac * 40), alpha};
                 }
             } else if (settings.ballTrailStyle == 4) {
@@ -959,10 +1264,38 @@ void GameRenderer::drawFunEffectsUnder(SDL_Renderer* renderer, const World& worl
                 uint8_t bb = static_cast<uint8_t>(127 + 120 * std::sin((hue + 240.0f) * 0.01745f));
                 c = {rr, gg, bb, alpha};
             }
-            drawAACircleFilled(renderer, (float)sp.x, (float)sp.y, r, c, 20);
+
+            float cx = static_cast<float>(sp.x);
+            float cy = static_cast<float>(sp.y);
+            float innerR = std::max(0.0f, r - 0.55f);
+            float outerR = r + 0.55f;
+            SDL_Color trans = {c.r, c.g, c.b, 0};
+            int base = static_cast<int>(verts.size());
+            verts.push_back({{cx, cy}, c, {0, 0}});
+            for (int s = 0; s < kTrailSegs; ++s) {
+                float cs = lut[static_cast<size_t>(s)].x;
+                float sn = lut[static_cast<size_t>(s)].y;
+                verts.push_back({{cx + cs * innerR, cy + sn * innerR}, c, {0, 0}});
+                verts.push_back({{cx + cs * outerR, cy + sn * outerR}, trans, {0, 0}});
+            }
+            for (int s = 0; s < kTrailSegs; ++s) {
+                int next = (s + 1 == kTrailSegs) ? 0 : (s + 1);
+                int in0 = base + 1 + s * 2;
+                int out0 = base + 2 + s * 2;
+                int in1 = base + 1 + next * 2;
+                int out1 = base + 2 + next * 2;
+                indices.push_back(base); indices.push_back(in0); indices.push_back(in1);
+                indices.push_back(in0);  indices.push_back(out0); indices.push_back(in1);
+                indices.push_back(in1);  indices.push_back(out0); indices.push_back(out1);
+            }
+        }
+        if (!indices.empty()) {
+            SDL_RenderGeometry(renderer, nullptr, verts.data(), static_cast<int>(verts.size()),
+                               indices.data(), static_cast<int>(indices.size()));
         }
     }
 
+    // 2. Kick Shockwave Ripple Rings
     for (const auto& rip : kickRipples) {
         float t = std::clamp(rip.age / rip.maxAge, 0.0f, 1.0f);
         float radius = (14.0f + t * 38.0f) * zoom;
@@ -970,7 +1303,7 @@ void GameRenderer::drawFunEffectsUnder(SDL_Renderer* renderer, const World& worl
         Vec2 sp = worldToScreen(rip.worldPos, screenW, screenH);
         SDL_Color col = rip.color;
         col.a = alpha;
-        drawAARing(renderer, (float)sp.x, (float)sp.y, radius, std::max(1.5f, (1.0f - t * 0.5f) * 3.2f * zoom), col, 32);
+        drawAARing(renderer, (float)sp.x, (float)sp.y, radius, std::max(1.5f, (1.0f - t * 0.5f) * 3.2f * zoom), col, 28);
     }
 }
 
@@ -994,18 +1327,50 @@ void GameRenderer::drawTacticalOverlay(SDL_Renderer* renderer, const World& worl
 
     auto drawPolyline = [&](const std::vector<Vec2>& pts, float width, SDL_Color col, bool dashed = false) {
         if (pts.size() < 2) return;
-        size_t n = pts.size();
+        const size_t n = pts.size();
+        static thread_local std::vector<SDL_Vertex> verts;
+        static thread_local std::vector<int> indices;
+        verts.clear();
+        indices.clear();
+        verts.reserve((n - 1) * 4);
+        indices.reserve((n - 1) * 6);
+        const float halfW = width * 0.5f;
+
         for (size_t i = 1; i < n; ++i) {
             if (dashed && (i & 1)) continue;
+            Vec2 a = worldToScreen(pts[i - 1], screenW, screenH);
+            Vec2 b = worldToScreen(pts[i], screenW, screenH);
+            float dx = static_cast<float>(b.x - a.x);
+            float dy = static_cast<float>(b.y - a.y);
+            float lenSq = dx * dx + dy * dy;
+            if (lenSq < 0.01f) continue;
+            float invLen = 1.0f / std::sqrt(lenSq);
+            float nx = -dy * invLen * halfW;
+            float ny =  dx * invLen * halfW;
+
             float fade = 1.0f - 0.55f * (static_cast<float>(i - 1) / static_cast<float>(n));
             SDL_Color segCol = col;
             segCol.a = static_cast<uint8_t>(col.a * fade);
-            Vec2 a = worldToScreen(pts[i - 1], screenW, screenH);
-            Vec2 b = worldToScreen(pts[i], screenW, screenH);
-            drawAALine(renderer, (float)a.x, (float)a.y, (float)b.x, (float)b.y, width, segCol);
+
+            int base = static_cast<int>(verts.size());
+            verts.push_back({{static_cast<float>(a.x) + nx, static_cast<float>(a.y) + ny}, segCol, {0, 0}});
+            verts.push_back({{static_cast<float>(b.x) + nx, static_cast<float>(b.y) + ny}, segCol, {0, 0}});
+            verts.push_back({{static_cast<float>(b.x) - nx, static_cast<float>(b.y) - ny}, segCol, {0, 0}});
+            verts.push_back({{static_cast<float>(a.x) - nx, static_cast<float>(a.y) - ny}, segCol, {0, 0}});
+            indices.push_back(base + 0);
+            indices.push_back(base + 1);
+            indices.push_back(base + 2);
+            indices.push_back(base + 0);
+            indices.push_back(base + 2);
+            indices.push_back(base + 3);
+        }
+        if (!indices.empty()) {
+            SDL_RenderGeometry(renderer, nullptr, verts.data(), static_cast<int>(verts.size()),
+                               indices.data(), static_cast<int>(indices.size()));
         }
     };
 
+    // 0. Minimal GK Danger Cone (basic shooting-angle lines from ball to goal posts)
     if ((assistant.showGkDangerCone || assistant.showOtherGoalsCone) &&
         world.stadium && !world.stadium->goals.empty()) {
         const auto& goals = world.stadium->goals;
@@ -1025,6 +1390,7 @@ void GameRenderer::drawTacticalOverlay(SDL_Renderer* renderer, const World& worl
         bool anyMyGoal = false;
         bool usingExcludedColor = false;
 
+        // Priority 1: If an excluded goal color is selected and exists in this match, that IS my goal.
         if (assistant.autoGoalExcludeColor >= 0) {
             uint32_t excl = static_cast<uint32_t>(assistant.autoGoalExcludeColor);
             for (size_t i = 0; i < goals.size(); ++i) {
@@ -1036,6 +1402,7 @@ void GameRenderer::drawTacticalOverlay(SDL_Renderer* renderer, const World& worl
             }
         }
 
+        // Priority 2: Standard matches (or when no excluded color matches) -> own team's goal.
         const Player* localP = world.getPlayer(myPlayerId);
         int myTeam = localP ? localP->team : 0;
         if (!anyMyGoal && (myTeam == 1 || myTeam == 2)) {
@@ -1068,11 +1435,44 @@ void GameRenderer::drawTacticalOverlay(SDL_Renderer* renderer, const World& worl
             if (len < 1e-3) return;
             double ux = dx / len, uy = dy / len;
             double step = dashLen + gapLen;
+            thread_local std::vector<SDL_Vertex> dVerts;
+            thread_local std::vector<int> dIndices;
+            dVerts.clear();
+            dIndices.clear();
+            float halfT = std::max(0.5f, width * 0.5f);
+            float feather = 1.0f;
+            SDL_Color trans = {col.r, col.g, col.b, 0};
+
             for (double d = 0.0; d < len; d += step) {
                 double dEnd = std::min(len, d + dashLen);
                 Vec2 s0 = worldToScreen(Vec2(aW.x + ux * d, aW.y + uy * d), screenW, screenH);
                 Vec2 s1 = worldToScreen(Vec2(aW.x + ux * dEnd, aW.y + uy * dEnd), screenW, screenH);
-                drawAALine(renderer, (float)s0.x, (float)s0.y, (float)s1.x, (float)s1.y, width, col);
+                float sdx = static_cast<float>(s1.x - s0.x);
+                float sdy = static_cast<float>(s1.y - s0.y);
+                float sLenSq = sdx * sdx + sdy * sdy;
+                if (sLenSq < 0.01f) continue;
+                float invL = 1.0f / std::sqrt(sLenSq);
+                float nx = -sdy * invL;
+                float ny =  sdx * invL;
+                int b = static_cast<int>(dVerts.size());
+                dVerts.push_back({{(float)s0.x + nx * (halfT + feather), (float)s0.y + ny * (halfT + feather)}, trans, {0, 0}});
+                dVerts.push_back({{(float)s0.x + nx * halfT,             (float)s0.y + ny * halfT},             col,   {0, 0}});
+                dVerts.push_back({{(float)s0.x - nx * halfT,             (float)s0.y - ny * halfT},             col,   {0, 0}});
+                dVerts.push_back({{(float)s0.x - nx * (halfT + feather), (float)s0.y - ny * (halfT + feather)}, trans, {0, 0}});
+                dVerts.push_back({{(float)s1.x + nx * (halfT + feather), (float)s1.y + ny * (halfT + feather)}, trans, {0, 0}});
+                dVerts.push_back({{(float)s1.x + nx * halfT,             (float)s1.y + ny * halfT},             col,   {0, 0}});
+                dVerts.push_back({{(float)s1.x - nx * halfT,             (float)s1.y - ny * halfT},             col,   {0, 0}});
+                dVerts.push_back({{(float)s1.x - nx * (halfT + feather), (float)s1.y - ny * (halfT + feather)}, trans, {0, 0}});
+                dIndices.push_back(b + 0); dIndices.push_back(b + 1); dIndices.push_back(b + 4);
+                dIndices.push_back(b + 4); dIndices.push_back(b + 1); dIndices.push_back(b + 5);
+                dIndices.push_back(b + 1); dIndices.push_back(b + 2); dIndices.push_back(b + 5);
+                dIndices.push_back(b + 5); dIndices.push_back(b + 2); dIndices.push_back(b + 6);
+                dIndices.push_back(b + 2); dIndices.push_back(b + 3); dIndices.push_back(b + 6);
+                dIndices.push_back(b + 6); dIndices.push_back(b + 3); dIndices.push_back(b + 7);
+            }
+            if (!dIndices.empty()) {
+                SDL_RenderGeometry(renderer, nullptr, dVerts.data(), static_cast<int>(dVerts.size()),
+                                   dIndices.data(), static_cast<int>(dIndices.size()));
             }
         };
 
@@ -1084,7 +1484,7 @@ void GameRenderer::drawTacticalOverlay(SDL_Renderer* renderer, const World& worl
             double d0 = std::sqrt(d0x * d0x + d0y * d0y);
             double d1 = std::sqrt(d1x * d1x + d1y * d1y);
             double goalLen = std::sqrt(glx * glx + gly * gly);
-            if (d0 + d1 < goalLen + 2.0) continue;
+            if (d0 + d1 < goalLen + 2.0) continue; // Ball is on the goal line
 
             Vec2 mid((g.p0.x + g.p1.x) * 0.5, (g.p0.y + g.p1.y) * 0.5);
             double mdx = mid.x - ballPos.x, mdy = mid.y - ballPos.y;
@@ -1093,6 +1493,7 @@ void GameRenderer::drawTacticalOverlay(SDL_Renderer* renderer, const World& worl
             if (getIsMyGoal(i)) {
                 if (!assistant.showGkDangerCone) continue;
 
+                // Subtle distance-scaled opacity: calm when far, clear when close, never loud
                 float nearBoost = static_cast<float>(std::clamp(1.0 - distMid / 420.0, 0.0, 1.0));
                 uint8_t edgeAlpha = static_cast<uint8_t>(std::clamp(opacity * (55.0f + 65.0f * nearBoost), 18.0f, 140.0f));
                 uint8_t bisAlpha = static_cast<uint8_t>(edgeAlpha * 0.55f);
@@ -1113,6 +1514,7 @@ void GameRenderer::drawTacticalOverlay(SDL_Renderer* renderer, const World& worl
                 drawAALine(renderer, (float)ballScr.x, (float)ballScr.y, (float)p0Scr.x, (float)p0Scr.y, edgeW, edgeCol);
                 drawAALine(renderer, (float)ballScr.x, (float)ballScr.y, (float)p1Scr.x, (float)p1Scr.y, edgeW, edgeCol);
 
+                // Exact GK angle-bisector line (Angle Bisector Theorem: M = (d1*P0 + d0*P1)/(d0+d1))
                 double sumD = d0 + d1;
                 if (sumD > 1e-3) {
                     Vec2 bisPt((d1 * g.p0.x + d0 * g.p1.x) / sumD, (d1 * g.p0.y + d0 * g.p1.y) / sumD);
@@ -1121,6 +1523,7 @@ void GameRenderer::drawTacticalOverlay(SDL_Renderer* renderer, const World& worl
             } else {
                 if (!assistant.showOtherGoalsCone) continue;
 
+                // Whisper-thin, proximity-faded basic lines so other goals never clutter the pitch
                 constexpr double kOtherGoalRange = 340.0;
                 if (distMid >= kOtherGoalRange) continue;
                 float prox = static_cast<float>(std::clamp(1.0 - distMid / kOtherGoalRange, 0.0, 1.0));
@@ -1143,6 +1546,7 @@ void GameRenderer::drawTacticalOverlay(SDL_Renderer* renderer, const World& worl
         }
     }
 
+    // 0A. Rolling Ball Trajectory + Wall Bounces
     if (assistant.showBallRollTrajectory && assistant.ballRollPath.size() >= 2) {
         uint8_t rollAlpha = static_cast<uint8_t>(opacity * 150.0f);
         drawPolyline(assistant.ballRollPath, std::max(1.4f, baseWidth * 0.75f), {210, 235, 255, rollAlpha}, true);
@@ -1156,25 +1560,88 @@ void GameRenderer::drawTacticalOverlay(SDL_Renderer* renderer, const World& worl
     Vec2 ballScreen = worldToScreen(world.discs[0].pos, screenW, screenH);
     Vec2 meScreen = worldToScreen(world.discs[me->discIndex].pos, screenW, screenH);
 
+    // 0B. Live Manual Aim & Bounce Trajectory Line
+    // Manual Trigger target line & reticle (green when aligned -> instant shot, cyan when waiting)
+    if (assistant.manualTriggerEnabled && assistant.manualTriggerHasPoint && !world.discs.empty()) {
+        SDL_Color lineCol = assistant.manualTriggerAligned
+            ? SDL_Color{40, 255, 110, 230}
+            : SDL_Color{100, 200, 255, 180};
+        std::vector<Vec2> mtLine = {world.discs[0].pos, assistant.manualTriggerPoint};
+        drawPolyline(mtLine, assistant.manualTriggerAligned ? (baseWidth * 1.25f) : baseWidth, lineCol, false);
+        Vec2 tScr = worldToScreen(assistant.manualTriggerPoint, screenW, screenH);
+        SDL_Color ringCol = {lineCol.r, lineCol.g, lineCol.b, 70};
+        float rPx = static_cast<float>(std::max(8.0, assistant.manualTriggerRadius * zoom));
+        drawAACircleFilled(renderer, (float)tScr.x, (float)tScr.y, rPx, ringCol, 24);
+        drawAACircleFilled(renderer, (float)tScr.x, (float)tScr.y, 4.5f * zoom, lineCol, 16);
+    }
+
     if (assistant.showLiveAimTrajectory && assistant.manualAimIsNearBall && assistant.manualAimPath.size() >= 2) {
-        uint8_t aimAlpha = assistant.manualAimCanKick
-            ? static_cast<uint8_t>(std::min(255.0f, opacity * 255.0f))
-            : static_cast<uint8_t>(opacity * 220.0f);
-        SDL_Color aimCol = assistant.manualAimCanKick
-            ? SDL_Color{34, 235, 115, aimAlpha}
-            : SDL_Color{255, 240, 120, aimAlpha};
+        if (assistant.accurateAimLine &&
+            assistant.manualAimSpeeds.size() == assistant.manualAimPath.size()) {
+            const double launchSpd = std::max(0.5, assistant.manualAimLaunchSpeed);
+            const bool canKick = assistant.manualAimCanKick;
+            const size_t n = assistant.manualAimPath.size();
+            for (size_t i = 0; i + 1 < n; ++i) {
+                Vec2 p0 = worldToScreen(assistant.manualAimPath[i], screenW, screenH);
+                Vec2 p1 = worldToScreen(assistant.manualAimPath[i + 1], screenW, screenH);
+                double spd = 0.5 * (assistant.manualAimSpeeds[i] + assistant.manualAimSpeeds[i + 1]);
+                float spdNorm = static_cast<float>(std::clamp(spd / launchSpd, 0.0, 1.0));
+                double refKick = (world.stadium && world.stadium->playerPhysics.kickStrength > 0.05 && !world.discs.empty())
+                    ? (world.stadium->playerPhysics.kickStrength * std::max(0.01, world.discs[0].invMass))
+                    : 5.0;
+                float powerNorm = static_cast<float>(std::clamp(spd / std::max(2.0, refKick * 1.25), 0.0, 1.0));
 
-        float aimWidth = assistant.manualAimCanKick ? (baseWidth * 1.15f) : baseWidth;
-        drawPolyline(assistant.manualAimPath, aimWidth, aimCol, false);
+                uint8_t segR, segG, segB;
+                if (canKick) {
+                    // Electric green (fast) -> warm lime-yellow (slowing tail)
+                    segR = static_cast<uint8_t>(34.0f + (1.0f - powerNorm) * 195.0f);
+                    segG = static_cast<uint8_t>(235.0f - (1.0f - powerNorm) * 20.0f);
+                    segB = static_cast<uint8_t>(115.0f - (1.0f - powerNorm) * 55.0f);
+                } else {
+                    // Bright cyan-white (rocket preview) -> warm amber (soft roll)
+                    segR = static_cast<uint8_t>(255.0f - powerNorm * 140.0f);
+                    segG = static_cast<uint8_t>(215.0f + powerNorm * 30.0f);
+                    segB = static_cast<uint8_t>(95.0f + powerNorm * 160.0f);
+                }
+                float alphaMul = 0.22f + 0.78f * std::sqrt(spdNorm);
+                uint8_t segA = static_cast<uint8_t>(std::clamp(opacity * 255.0f * alphaMul, 18.0f, 255.0f));
+                float segW = baseWidth * (0.65f + 0.65f * spdNorm) * (canKick ? 1.1f : 1.0f);
+                drawAALine(renderer, (float)p0.x, (float)p0.y, (float)p1.x, (float)p1.y, segW, {segR, segG, segB, segA});
+            }
 
-        Vec2 endPt = worldToScreen(assistant.manualAimPath.back(), screenW, screenH);
-        drawAACircleFilled(renderer, (float)endPt.x, (float)endPt.y, (assistant.manualAimCanKick ? 4.6f : 4.0f) * zoom, aimCol, 16);
+            Vec2 endPt = worldToScreen(assistant.manualAimPath.back(), screenW, screenH);
+            SDL_Color endCol = assistant.manualAimHitsGoal
+                ? SDL_Color{52, 245, 145, static_cast<uint8_t>(std::min(255.0f, opacity * 255.0f))}
+                : (canKick
+                    ? SDL_Color{225, 225, 110, static_cast<uint8_t>(opacity * 210.0f)}
+                    : SDL_Color{255, 215, 95, static_cast<uint8_t>(opacity * 195.0f)});
+            if (assistant.manualAimHitsGoal) {
+                drawAARing(renderer, (float)endPt.x, (float)endPt.y, 7.5f * zoom, std::max(1.5f, 2.2f * zoom), endCol, 24);
+                drawAACircleFilled(renderer, (float)endPt.x, (float)endPt.y, 3.6f * zoom, endCol, 16);
+            } else {
+                drawAACircleFilled(renderer, (float)endPt.x, (float)endPt.y, 3.8f * zoom, endCol, 16);
+            }
+        } else {
+            uint8_t aimAlpha = assistant.manualAimCanKick
+                ? static_cast<uint8_t>(std::min(255.0f, opacity * 255.0f))
+                : static_cast<uint8_t>(opacity * 220.0f);
+            SDL_Color aimCol = assistant.manualAimCanKick
+                ? SDL_Color{34, 235, 115, aimAlpha}    // Bright green when inside real 0ms shoot/pass range
+                : SDL_Color{255, 240, 120, aimAlpha};  // Warm yellow preview while approaching ball
+
+            float aimWidth = assistant.manualAimCanKick ? (baseWidth * 1.15f) : baseWidth;
+            drawPolyline(assistant.manualAimPath, aimWidth, aimCol, false);
+
+            Vec2 endPt = worldToScreen(assistant.manualAimPath.back(), screenW, screenH);
+            drawAACircleFilled(renderer, (float)endPt.x, (float)endPt.y, (assistant.manualAimCanKick ? 4.6f : 4.0f) * zoom, aimCol, 16);
+        }
     }
 }
 
 void GameRenderer::drawDiscs(SDL_Renderer* renderer, const World& world, uint32_t myPlayerId, int screenW, int screenH) {
     float outlineW = std::max(1.2f, settings.discOutlineWidth * zoom);
 
+    // Pass 1: Local player halo
     if (settings.showLocalHalo) {
         for (const auto& p : world.players) {
             if (p.id == myPlayerId && p.discIndex >= 0 && p.discIndex < (int)world.discs.size()) {
@@ -1191,6 +1658,34 @@ void GameRenderer::drawDiscs(SDL_Renderer* renderer, const World& world, uint32_
         }
     }
 
+    // Pass 1b: Player Block [L] subtle target ring + imaginary barrier line
+    if (assistant.isPlayerBlocking && assistant.playerBlockOppId != 0 && assistant.playerBlockSide >= 0) {
+        for (const auto& p : world.players) {
+            if (p.id == assistant.playerBlockOppId && p.discIndex >= 0 && p.discIndex < (int)world.discs.size()) {
+                const auto& od = world.discs[p.discIndex];
+                Vec2 sp = worldToScreen(od.pos, screenW, screenH);
+                float rPx = static_cast<float>(((od.radius > 1.0 ? od.radius : 14.0) + 5.5) * zoom);
+                drawAARing(renderer, (float)sp.x, (float)sp.y, rPx, std::max(1.2f, 1.5f * zoom), SDL_Color{56, 189, 248, 120}, 32);
+
+                // Draw the imaginary vertical/horizontal blocking line centered on the opponent
+                bool isVert = (assistant.playerBlockSide == 0 || assistant.playerBlockSide == 1);
+                constexpr double kHalfSpan = 140.0;
+                Vec2 wA = isVert
+                    ? Vec2(assistant.playerBlockLineCoord, od.pos.y - kHalfSpan)
+                    : Vec2(od.pos.x - kHalfSpan, assistant.playerBlockLineCoord);
+                Vec2 wB = isVert
+                    ? Vec2(assistant.playerBlockLineCoord, od.pos.y + kHalfSpan)
+                    : Vec2(od.pos.x + kHalfSpan, assistant.playerBlockLineCoord);
+                Vec2 sA = worldToScreen(wA, screenW, screenH);
+                Vec2 sB = worldToScreen(wB, screenW, screenH);
+                drawAALine(renderer, (float)sA.x, (float)sA.y, (float)sB.x, (float)sB.y,
+                           std::max(1.5f, 2.0f * zoom), SDL_Color{56, 189, 248, 110});
+                break;
+            }
+        }
+    }
+
+    // Pass 2: Player names underneath discs
     for (const auto& p : world.players) {
         if (p.discIndex < 0 || p.discIndex >= (int)world.discs.size()) continue;
         if (settings.showLocalHalo && p.id == myPlayerId) continue;
@@ -1202,6 +1697,16 @@ void GameRenderer::drawDiscs(SDL_Renderer* renderer, const World& world, uint32_
         std::string label = settings.showPlayerIds ? ("#" + std::to_string(p.id) + " " + p.name) : p.name;
         fontSmall.drawTextShadow(renderer, label, (float)sp.x, (float)sp.y + radius + 5.0f * zoom, {245, 248, 255, 240}, TextAlign::Center, std::clamp(zoom, 0.85f, 1.25f));
     }
+
+    // Pass 3a: All untextured disc bodies, superpower rings, and outlines (0 texture switches -> clean GPU batching!)
+    struct VisiblePlayerOverlay {
+        const Player* pl;
+        float sx, sy, radius;
+        double worldRadius;
+        uint32_t textColor;
+    };
+    thread_local std::vector<VisiblePlayerOverlay> playerOverlays;
+    playerOverlays.clear();
 
     for (size_t i = 0; i < world.discs.size(); ++i) {
         const auto& d = world.discs[i];
@@ -1216,10 +1721,12 @@ void GameRenderer::drawDiscs(SDL_Renderer* renderer, const World& world, uint32_
             continue;
         }
 
+        int segs = std::clamp(static_cast<int>(radius * 1.4f) + 10, 16, 44);
+
         if (d.playerId < 0) {
             if ((int32_t)d.color == -1) continue;
-            drawAACircleFilled(renderer, (float)sp.x, (float)sp.y, radius, u32ToColor(d.color));
-            drawAARing(renderer, (float)sp.x, (float)sp.y, radius, outlineW, {0, 0, 0, 255});
+            drawAACircleFilled(renderer, (float)sp.x, (float)sp.y, radius, u32ToColor(d.color), segs);
+            drawAARing(renderer, (float)sp.x, (float)sp.y, radius, outlineW, {0, 0, 0, 255}, segs);
         } else {
             const Player* pl = world.getPlayer((uint32_t)d.playerId);
             if (!pl) continue;
@@ -1238,61 +1745,23 @@ void GameRenderer::drawDiscs(SDL_Renderer* renderer, const World& world, uint32_
 
             if (pl->id == myPlayerId && assistant.rsCurrentState != TacticalAssistant::RSSuperpowerState::None) {
                 if (assistant.rsCurrentState == TacticalAssistant::RSSuperpowerState::SlideReady) {
-
-                    drawAARing(renderer, (float)sp.x, (float)sp.y, radius + 3.5f * zoom, 2.2f * zoom, {52, 211, 153, 230}, 32);
-                    float fw = fontSmall.measureText("SLIDE", 0.82f) + 12.0f;
-                    float fh = 15.0f;
-                    float fx = (float)sp.x - fw * 0.5f;
-                    float fy = (float)sp.y - radius - 18.0f * zoom;
-                    drawRoundedRect(renderer, fx, fy, fw, fh, 4.0f, {6, 44, 30, 220}, {52, 211, 153, 220}, 1.0f);
-                    fontSmall.drawTextShadow(renderer, "SLIDE", (float)sp.x, fy + 1.5f, {167, 243, 208, 255}, TextAlign::Center, 0.82f);
+                    drawAARing(renderer, (float)sp.x, (float)sp.y, radius + 3.5f * zoom, 2.2f * zoom, {52, 211, 153, 230}, 28);
                 } else if (assistant.rsCurrentState == TacticalAssistant::RSSuperpowerState::SprintReady) {
-
-                    drawAARing(renderer, (float)sp.x, (float)sp.y, radius + 3.5f * zoom, 2.2f * zoom, {250, 204, 21, 230}, 32);
-                    float fw = fontSmall.measureText("SPRINT", 0.82f) + 12.0f;
-                    float fh = 15.0f;
-                    float fx = (float)sp.x - fw * 0.5f;
-                    float fy = (float)sp.y - radius - 18.0f * zoom;
-                    drawRoundedRect(renderer, fx, fy, fw, fh, 4.0f, {45, 33, 6, 220}, {250, 204, 21, 220}, 1.0f);
-                    fontSmall.drawTextShadow(renderer, "SPRINT", (float)sp.x, fy + 1.5f, {254, 240, 138, 255}, TextAlign::Center, 0.82f);
+                    drawAARing(renderer, (float)sp.x, (float)sp.y, radius + 3.5f * zoom, 2.2f * zoom, {250, 204, 21, 230}, 28);
                 } else if (assistant.rsCurrentState == TacticalAssistant::RSSuperpowerState::Charging) {
-
                     drawAARing(renderer, (float)sp.x, (float)sp.y, radius + 2.5f * zoom, 1.4f * zoom, {147, 197, 253, 160}, 24);
                 }
-            } else if (pl->id == myPlayerId && assistant.isRealShooting) {
-                const char* tagText = "SHOT";
-                SDL_Color bgCol = {42, 12, 16, 225};
-                SDL_Color borderCol = {255, 95, 95, 245};
-                SDL_Color txtCol = {255, 165, 165, 255};
-                float fw = fontSmall.measureText(tagText, 0.90f) + 14.0f;
-                float fh = 18.0f;
-                float fx = (float)sp.x - fw * 0.5f;
-                float fy = (float)sp.y - radius - 20.0f * zoom;
-                drawRoundedRect(renderer, fx, fy, fw, fh, 4.0f, bgCol, borderCol, 1.2f);
-                fontSmall.drawTextShadow(renderer, tagText, (float)sp.x, fy + 2.5f, txtCol, TextAlign::Center, 0.90f);
             }
 
             bool showKickHalo = pl->isKicking;
-
             if (pl->id == myPlayerId && assistant.suppressLocalKickHalo) {
                 showKickHalo = false;
             }
-
             if (pl->id != myPlayerId && assistant.antiFakeShotFilter && pl->fakeShotDetected) {
                 showKickHalo = false;
             }
             SDL_Color strokeCol = showKickHalo ? SDL_Color{255, 255, 255, 255} : SDL_Color{0, 0, 0, 255};
-            drawAARing(renderer, (float)sp.x, (float)sp.y, radius, outlineW, strokeCol);
-
-            std::string av = pl->headlessAvatar.has_value()
-                ? *pl->headlessAvatar
-                : (settings.showAvatars && !pl->avatar.empty() ? pl->avatar : std::to_string(pl->teamOrder));
-            if (!av.empty()) {
-                SDL_Color txtCol = u32ToColor((uint32_t)tc.textColor);
-                float avScale = static_cast<float>(d.radius / 15.0) * zoom * 0.96f;
-                float avY = (float)sp.y - font.getLineHeight(avScale) * 0.50f;
-                font.drawText(renderer, av, (float)sp.x, avY, txtCol, TextAlign::Center, avScale);
-            }
+            drawAARing(renderer, (float)sp.x, (float)sp.y, radius, outlineW, strokeCol, segs);
 
             if (pl->chatIndicator && settings.showChatIndicators) {
                 float bx = (float)sp.x;
@@ -1302,6 +1771,61 @@ void GameRenderer::drawDiscs(SDL_Renderer* renderer, const World& world, uint32_
                 drawAACircleFilled(renderer, bx,               by, 1.8f * zoom, {40, 40, 40, 255}, 12);
                 drawAACircleFilled(renderer, bx + 5.0f * zoom, by, 1.8f * zoom, {40, 40, 40, 255}, 12);
             }
+
+            playerOverlays.push_back({pl, (float)sp.x, (float)sp.y, radius, d.radius, (uint32_t)tc.textColor});
+        }
+    }
+
+    // Pass 3b: All player avatars/emojis and status pills (textured pass, batched without interleaving disc geometry!)
+    for (const auto& ov : playerOverlays) {
+        const Player* pl = ov.pl;
+        if (pl->id == myPlayerId && assistant.rsCurrentState != TacticalAssistant::RSSuperpowerState::None) {
+            if (assistant.rsCurrentState == TacticalAssistant::RSSuperpowerState::SlideReady) {
+                float fw = fontSmall.measureText("SLIDE", 0.82f) + 12.0f;
+                float fh = 15.0f;
+                float fx = ov.sx - fw * 0.5f;
+                float fy = ov.sy - ov.radius - 18.0f * zoom;
+                drawRoundedRect(renderer, fx, fy, fw, fh, 4.0f, {6, 44, 30, 220}, {52, 211, 153, 220}, 1.0f);
+                fontSmall.drawTextShadow(renderer, "SLIDE", ov.sx, fy + 1.5f, {167, 243, 208, 255}, TextAlign::Center, 0.82f);
+            } else if (assistant.rsCurrentState == TacticalAssistant::RSSuperpowerState::SprintReady) {
+                float fw = fontSmall.measureText("SPRINT", 0.82f) + 12.0f;
+                float fh = 15.0f;
+                float fx = ov.sx - fw * 0.5f;
+                float fy = ov.sy - ov.radius - 18.0f * zoom;
+                drawRoundedRect(renderer, fx, fy, fw, fh, 4.0f, {45, 33, 6, 220}, {250, 204, 21, 220}, 1.0f);
+                fontSmall.drawTextShadow(renderer, "SPRINT", ov.sx, fy + 1.5f, {254, 240, 138, 255}, TextAlign::Center, 0.82f);
+            }
+        } else if (pl->id == myPlayerId && assistant.isRealShooting) {
+            const char* tagText = "SHOT";
+            SDL_Color bgCol = {42, 12, 16, 225};
+            SDL_Color borderCol = {255, 95, 95, 245};
+            SDL_Color txtCol = {255, 165, 165, 255};
+            float fw = fontSmall.measureText(tagText, 0.90f) + 14.0f;
+            float fh = 18.0f;
+            float fx = ov.sx - fw * 0.5f;
+            float fy = ov.sy - ov.radius - 20.0f * zoom;
+            drawRoundedRect(renderer, fx, fy, fw, fh, 4.0f, bgCol, borderCol, 1.2f);
+            fontSmall.drawTextShadow(renderer, tagText, ov.sx, fy + 2.5f, txtCol, TextAlign::Center, 0.90f);
+        }
+
+        // Avatar / Emoji / Jersey number inside disc
+        char numBuf[16];
+        const std::string* avPtr = nullptr;
+        std::string fallbackNum;
+        if (pl->headlessAvatar.has_value()) {
+            avPtr = &(*pl->headlessAvatar);
+        } else if (settings.showAvatars && !pl->avatar.empty()) {
+            avPtr = &pl->avatar;
+        } else {
+            std::snprintf(numBuf, sizeof(numBuf), "%d", pl->teamOrder);
+            fallbackNum = numBuf;
+            avPtr = &fallbackNum;
+        }
+        if (avPtr && !avPtr->empty()) {
+            SDL_Color txtCol = u32ToColor(ov.textColor);
+            float avScale = static_cast<float>(ov.worldRadius / 15.0) * zoom * 0.96f;
+            float avY = ov.sy - font.getLineHeight(avScale) * 0.50f;
+            font.drawText(renderer, *avPtr, ov.sx, avY, txtCol, TextAlign::Center, avScale);
         }
     }
 }
@@ -1361,10 +1885,15 @@ void GameRenderer::drawLocationIndicators(SDL_Renderer* renderer, const World& w
     }
 }
 
+// ============================================================================
+// Esports HUD, Chat with Emoji Picker, and Tabbed F1 / F2 / F3 Slider Menus
+// ============================================================================
+
 void GameRenderer::drawHUD(SDL_Renderer* renderer, const World& world, uint32_t myPlayerId, int pingMs, int maxPingMs, int fps, int screenW, int screenH) {
     float midX = screenW * 0.5f;
     float topY = 12.0f;
 
+    // 1. Top Scoreboard Bar
     float barW = 290.0f;
     float barH = 42.0f;
     drawRoundedRect(renderer, midX - barW * 0.5f, topY, barW, barH, 8.0f, {18, 22, 30, 230}, {65, 78, 102, 200}, 1.5f);
@@ -1387,13 +1916,16 @@ void GameRenderer::drawHUD(SDL_Renderer* renderer, const World& world, uint32_t 
     SDL_Color clockCol = isOvertime ? SDL_Color{255, 110, 110, 255} : SDL_Color{235, 242, 255, 255};
     fontLarge.drawTextShadow(renderer, timeBuf, midX + 94.0f, topY + 9.0f, clockCol, TextAlign::Center, 0.95f);
 
+    // Top-left clickable Menu Bar ([Tab] Lobby | [Insert/F1-F3] Config Menu)
     drawRoundedRect(renderer, 14.0f, 12.0f, 335.0f, 32.0f, 6.0f, {18, 22, 30, 215}, {65, 80, 105, 185}, 1.2f);
     fontSmall.drawText(renderer, "[Tab] Lobby   •   [F1-F3 / Insert] Client Menu", 24.0f, 20.0f, {195, 215, 240, 250});
 
+    // Top-right HUD removed (FPS, Ping, and Room Name are displayed in the x88 haxball header)
     float teleW = 285.0f;
     float teleH = 0.0f;
     float teleX = screenW - teleW - 14.0f;
 
+    // Real Soccer Superpower Cooldown Widget (JJRS / LDC)
     if (assistant.rsHelperEnabled && (assistant.rsRoomDetected || !world.hasMatch)) {
         float rsW = teleW;
         float rsH = 22.0f;
@@ -1401,6 +1933,7 @@ void GameRenderer::drawHUD(SDL_Renderer* renderer, const World& world, uint32_t 
         float rsY = 12.0f + teleH + 5.0f;
         drawRoundedRect(renderer, rsX, rsY, rsW, rsH, 5.0f, {15, 20, 28, 200}, {40, 52, 72, 160}, 1.0f);
 
+        // Slide Status badge
         char sBuf[32];
         SDL_Color sBorder, sTxt;
         if (assistant.rsIsSlideAvailable()) {
@@ -1416,6 +1949,7 @@ void GameRenderer::drawHUD(SDL_Renderer* renderer, const World& world, uint32_t 
         drawRoundedRect(renderer, rsX + 4.0f, rsY + 2.5f, 135.0f, 17.0f, 3.5f, {18, 26, 36, 190}, sBorder, 0.9f);
         fontSmall.drawText(renderer, sBuf, rsX + 71.5f, rsY + 4.0f, sTxt, TextAlign::Center, 0.82f);
 
+        // Sprint Status badge
         char spBuf[32];
         SDL_Color spBorder, spTxt;
         if (assistant.rsIsSprintAvailable()) {
@@ -1432,6 +1966,7 @@ void GameRenderer::drawHUD(SDL_Renderer* renderer, const World& world, uint32_t 
         fontSmall.drawText(renderer, spBuf, rsX + 212.5f, rsY + 4.0f, spTxt, TextAlign::Center, 0.82f);
     }
 
+    // Center Goal / Victory / Pause Banner
     if (world.hasMatch && world.pauseTickCounter > 0) {
         fontBanner.drawTextShadow(renderer, "GAME", midX, screenH * 0.5f - 52.0f, {255, 255, 255, 245}, TextAlign::Center, 1.0f, 3.0f);
         fontBanner.drawTextShadow(renderer, "PAUSED", midX, screenH * 0.5f - 4.0f, {255, 255, 255, 245}, TextAlign::Center, 1.0f, 3.0f);
@@ -1456,41 +1991,219 @@ void GameRenderer::scrollChat(int deltaLines) {
     chatScrollOffset = std::clamp(chatScrollOffset + deltaLines, 0, maxScroll);
 }
 
-void GameRenderer::drawChat(SDL_Renderer* renderer, int screenW, int screenH) {
+void GameRenderer::updateChatAutocomplete(const World& world) {
+    if (!isChatOpen || chatInputBuffer.empty()) {
+        if (!chatAcMatches.empty() || !chatAcPrefix.empty()) {
+            chatAcMatches.clear();
+            chatAcPrefix.clear();
+            chatAcSelectedIdx = 0;
+        }
+        lastChatAcBuffer.clear();
+        lastChatAcPlayerCount = 0;
+        return;
+    }
+    if (chatInputBuffer == lastChatAcBuffer && world.players.size() == lastChatAcPlayerCount) {
+        return;
+    }
+    lastChatAcBuffer = chatInputBuffer;
+    lastChatAcPlayerCount = world.players.size();
+
+    chatAcMatches.clear();
+    chatAcPrefix.clear();
+
+    // Find the last whitespace-delimited token in chatInputBuffer
+    size_t sp = chatInputBuffer.find_last_of(' ');
+    size_t tokStart = (sp == std::string::npos) ? 0 : (sp + 1);
+    std::string tok = chatInputBuffer.substr(tokStart);
+    if (tok.empty()) {
+        chatAcSelectedIdx = 0;
+        return;
+    }
+
+    std::string query;
+    if (tok.rfind("@@", 0) == 0) {
+        chatAcPrefix = "@@";
+        query = tok.substr(2);
+    } else if (tok[0] == '@') {
+        chatAcPrefix = "@";
+        query = tok.substr(1);
+    } else if (tok[0] == '#') {
+        chatAcPrefix = "#";
+        query = tok.substr(1);
+    } else {
+        chatAcSelectedIdx = 0;
+        return;
+    }
+
+    chatAcTokenStart = tokStart;
+    std::string qLow = query;
+    std::transform(qLow.begin(), qLow.end(), qLow.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+
+    for (const auto& p : world.players) {
+        std::string nLow = p.name;
+        std::transform(nLow.begin(), nLow.end(), nLow.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+        std::string nUnder = nLow;
+        std::replace(nUnder.begin(), nUnder.end(), ' ', '_');
+        std::string idStr = std::to_string(p.id);
+
+        bool match = qLow.empty() ||
+                     nLow.find(qLow) != std::string::npos ||
+                     nUnder.find(qLow) != std::string::npos ||
+                     idStr.find(qLow) != std::string::npos;
+        if (match) {
+            chatAcMatches.push_back({p.id, p.name, p.team});
+        }
+    }
+
+    if (chatAcMatches.empty()) {
+        chatAcSelectedIdx = 0;
+    } else {
+        chatAcSelectedIdx = std::clamp(chatAcSelectedIdx, 0, (int)chatAcMatches.size() - 1);
+    }
+}
+
+void GameRenderer::moveChatAutocomplete(int delta) {
+    if (chatAcMatches.empty()) return;
+    int n = (int)chatAcMatches.size();
+    chatAcSelectedIdx = ((chatAcSelectedIdx + delta) % n + n) % n;
+}
+
+bool GameRenderer::acceptChatAutocomplete() {
+    if (!isChatOpen || chatAcMatches.empty()) return false;
+    int idx = std::clamp(chatAcSelectedIdx, 0, (int)chatAcMatches.size() - 1);
+    const auto& m = chatAcMatches[idx];
+
+    std::string inserted;
+    if (chatAcPrefix == "#") {
+        inserted = "#" + std::to_string(m.id) + " ";
+    } else {
+        // Convert spaces to '_' just like HaxBall Web so @@PM and @mention work for names with spaces!
+        std::string cleanName = m.name;
+        std::replace(cleanName.begin(), cleanName.end(), ' ', '_');
+        inserted = chatAcPrefix + cleanName + " ";
+    }
+
+    if (chatAcTokenStart <= chatInputBuffer.size()) {
+        chatInputBuffer = chatInputBuffer.substr(0, chatAcTokenStart) + inserted;
+        if (chatInputBuffer.size() > 140) chatInputBuffer = chatInputBuffer.substr(0, 140);
+    }
+    chatAcMatches.clear();
+    chatAcSelectedIdx = 0;
+    return true;
+}
+
+void GameRenderer::drawChat(SDL_Renderer* renderer, const World& world, int screenW, int screenH) {
+    updateChatAutocomplete(world);
+
     std::lock_guard<std::mutex> lock(chatMutex);
-    float boxX = 14.0f;
     float boxW = std::min(560.0f, screenW * 0.48f);
+    int posMode = std::clamp(chatPosition, 0, 3); // 0:BL, 1:TL, 2:BR, 3:TR
+    bool isRight = (posMode == 2 || posMode == 3);
+    bool isTop   = (posMode == 1 || posMode == 3);
+
+    float boxX = isRight ? (screenW - boxW - 14.0f) : 14.0f;
     int maxVisibleLines = isChatOpen ? 10 : 6;
     float lineH = 20.0f;
 
+    // 1. Word-wrap visible messages so every line fits cleanly inside boxW!
+    auto wrapChatText = [&](const std::string& text, float maxW, float scale) -> std::vector<std::string> {
+        std::vector<std::string> out;
+        if (text.empty()) return out;
+        if (fontSmall.measureText(text, scale) <= maxW) {
+            out.push_back(text);
+            return out;
+        }
+        size_t pos = 0;
+        const size_t n = text.size();
+        while (pos < n) {
+            size_t bestEnd = pos;
+            size_t lastSpace = std::string::npos;
+            size_t i = pos;
+            while (i < n) {
+                // Advance one UTF-8 codepoint
+                unsigned char c = static_cast<unsigned char>(text[i]);
+                size_t cpLen = (c < 0x80) ? 1 : ((c & 0xE0) == 0xC0) ? 2 : ((c & 0xF0) == 0xE0) ? 3 : 4;
+                if (i + cpLen > n) cpLen = n - i;
+                size_t nextI = i + cpLen;
+                if (c == ' ') lastSpace = i;
+                std::string candidate = text.substr(pos, nextI - pos);
+                if (fontSmall.measureText(candidate, scale) > maxW) {
+                    if (lastSpace != std::string::npos && lastSpace > pos) {
+                        bestEnd = lastSpace;
+                    } else {
+                        bestEnd = (i > pos) ? i : nextI;
+                    }
+                    break;
+                }
+                bestEnd = nextI;
+                i = nextI;
+            }
+            std::string seg = text.substr(pos, bestEnd - pos);
+            while (!seg.empty() && seg.back() == ' ') seg.pop_back();
+            if (!seg.empty()) out.push_back(std::move(seg));
+            pos = bestEnd;
+            while (pos < n && text[pos] == ' ') pos++;
+        }
+        return out;
+    };
+
+    float textMaxW = boxW - 26.0f;
+    struct WrappedLine {
+        std::string text;
+        std::string fullMsg;
+        SDL_Color color;
+        float scale;
+    };
+    std::vector<WrappedLine> wrappedLines; // bottom-to-top display order
     int totalMsgs = (int)chatMessages.size();
     int maxScroll = std::max(0, totalMsgs - maxVisibleLines);
     chatScrollOffset = std::clamp(chatScrollOffset, 0, maxScroll);
 
-    std::vector<const ChatMessage*> visibleMsgs;
     int startIdx = totalMsgs - 1 - chatScrollOffset;
-    for (int i = startIdx; i >= 0 && (int)visibleMsgs.size() < maxVisibleLines; --i) {
-        if (!isChatOpen && chatMessages[i].age > 14.0f) continue;
-        visibleMsgs.push_back(&chatMessages[i]);
+    float chatMul = isChatOpen ? std::max(0.35f, settings.chatOpacity) : std::clamp(settings.chatOpacity, 0.0f, 1.0f);
+    for (int i = startIdx; i >= 0 && (int)wrappedLines.size() < maxVisibleLines; --i) {
+        if (!isChatOpen && (chatMessages[i].age > 14.0f || chatMul <= 0.01f)) continue;
+        const auto& m = chatMessages[i];
+        uint8_t alpha = 255;
+        if (!isChatOpen && m.age > 10.0f) {
+            alpha = static_cast<uint8_t>(std::clamp((14.0f - m.age) / 4.0f, 0.0f, 1.0f) * 255.0f);
+        }
+        alpha = static_cast<uint8_t>(std::clamp(alpha * chatMul, 0.0f, 255.0f));
+        SDL_Color col = u32ToColor(m.color, alpha);
+        std::string fullLine = m.isAnnouncement ? m.text : (m.sender + ": " + m.text);
+        float scale = (m.style >= 3) ? 0.9f : 1.0f;
+        auto parts = wrapChatText(fullLine, textMaxW, scale);
+        // Push wrapped parts in reverse so top part renders higher and bottom part renders lower
+        for (int p = (int)parts.size() - 1; p >= 0 && (int)wrappedLines.size() < maxVisibleLines; --p) {
+            wrappedLines.push_back({parts[p], fullLine, col, scale});
+        }
+    }
+
+    lastChatBoxX = boxX;
+    lastChatBoxW = boxW;
+    if (chatCopyToastTimer > 0.0f) {
+        chatCopyToastTimer = std::max(0.0f, chatCopyToastTimer - (1.0f / 60.0f));
     }
 
     float emojiBarH = isChatOpen ? 30.0f : 0.0f;
     float inputH = isChatOpen ? 34.0f : 0.0f;
-    float historyH = visibleMsgs.empty() ? 0.0f : (visibleMsgs.size() * lineH + 12.0f);
+    float historyH = wrappedLines.empty() ? 0.0f : (wrappedLines.size() * lineH + 12.0f);
     float totalH = historyH + emojiBarH + inputH;
-    float baseBotY = screenH - 14.0f;
+    float baseTopY = isTop ? 54.0f : (screenH - 14.0f - totalH);
+    float baseBotY = baseTopY + totalH;
 
-    if (isChatOpen || !visibleMsgs.empty()) {
+    if (isChatOpen || !wrappedLines.empty()) {
         uint8_t bgAlpha = isChatOpen ? 225 : 120;
-        drawRoundedRect(renderer, boxX, baseBotY - totalH, boxW, totalH, 7.0f,
+        drawRoundedRect(renderer, boxX, baseTopY, boxW, totalH, 7.0f,
                         {14, 18, 25, bgAlpha},
                         isChatOpen ? SDL_Color{75, 130, 210, 220} : SDL_Color{40, 50, 65, 90},
                         isChatOpen ? 1.5f : 1.0f);
     }
 
+    // Vertical scrollbar on right of chat box
     if (isChatOpen && maxScroll > 0) {
         float scrollTrackH = std::max(20.0f, historyH - 12.0f);
-        float scrollTrackY = baseBotY - totalH + 6.0f;
+        float scrollTrackY = baseTopY + 6.0f;
         float scrollTrackX = boxX + boxW - 8.0f;
         drawRoundedRect(renderer, scrollTrackX, scrollTrackY, 4.0f, scrollTrackH, 2.0f, {30, 40, 58, 160});
 
@@ -1503,40 +2216,137 @@ void GameRenderer::drawChat(SDL_Renderer* renderer, int screenW, int screenH) {
         if (chatScrollOffset > 0) {
             std::string scrollTag = "▲ +" + std::to_string(chatScrollOffset) + " (Scroll down to live)";
             float tagW = scrollTag.size() * 7.2f + 14.0f;
-            drawRoundedRect(renderer, boxX + boxW - tagW - 14.0f, baseBotY - totalH + 6.0f, tagW, 18.0f, 4.0f, {20, 28, 42, 230}, {70, 120, 200, 200}, 1.0f);
-            fontSmall.drawText(renderer, scrollTag, boxX + boxW - tagW * 0.5f - 14.0f, baseBotY - totalH + 8.5f, {120, 195, 255, 255}, TextAlign::Center, 0.78f);
+            drawRoundedRect(renderer, boxX + boxW - tagW - 14.0f, baseTopY + 6.0f, tagW, 18.0f, 4.0f, {20, 28, 42, 230}, {70, 120, 200, 200}, 1.0f);
+            fontSmall.drawText(renderer, scrollTag, boxX + boxW - tagW * 0.5f - 14.0f, baseTopY + 8.5f, {120, 195, 255, 255}, TextAlign::Center, 0.78f);
         }
     }
 
     if (isChatOpen) {
-
+        // Clickable Emoji Picker Bar + [Clr] + [Pos] corner switcher pills right above text input!
         float ebY = baseBotY - inputH - emojiBarH + 3.0f;
         fontSmall.drawText(renderer, "Emojis:", boxX + 10.0f, ebY + 6.0f, {150, 175, 205, 240}, TextAlign::Left, 0.88f);
+        float posBtnW = 46.0f;
+        float posBtnX = boxX + boxW - posBtnW - 8.0f;
+        float clrBtnW = 42.0f;
+        float clrBtnX = posBtnX - clrBtnW - 6.0f;
+        float cpyBtnW = 44.0f;
+        float cpyBtnX = clrBtnX - cpyBtnW - 6.0f;
         float startEx = boxX + 66.0f;
         for (int i = 0; i < 14; ++i) {
             float ex = startEx + i * 28.0f;
-            if (ex + 25.0f > boxX + boxW - 6.0f) break;
+            if (ex + 25.0f > cpyBtnX - 6.0f) break;
             drawRoundedRect(renderer, ex, ebY + 1.0f, 25.0f, 24.0f, 4.0f, {24, 32, 46, 230}, {65, 88, 120, 180}, 1.0f);
             font.drawText(renderer, kQuickEmojis[i], ex + 12.5f, ebY + 4.5f, {255, 255, 255, 255}, TextAlign::Center, 0.90f);
         }
 
+        // Clickable [Cpy] button to copy visible chat to clipboard
+        drawRoundedRect(renderer, cpyBtnX, ebY + 1.0f, cpyBtnW, 24.0f, 4.0f, {22, 54, 46, 235}, {52, 211, 153, 200}, 1.0f);
+        fontSmall.drawText(renderer, "Cpy", cpyBtnX + cpyBtnW * 0.5f, ebY + 6.0f, {167, 243, 208, 255}, TextAlign::Center, 0.85f);
+
+        // Clickable [Clr] button to clear chat history
+        drawRoundedRect(renderer, clrBtnX, ebY + 1.0f, clrBtnW, 24.0f, 4.0f, {58, 28, 36, 235}, {210, 95, 110, 200}, 1.0f);
+        fontSmall.drawText(renderer, "Clr", clrBtnX + clrBtnW * 0.5f, ebY + 6.0f, {255, 195, 200, 255}, TextAlign::Center, 0.85f);
+
+        // Clickable corner switcher pill [BL / TL / BR / TR]
+        static constexpr const char* kPosLabels[4] = {"BL", "TL", "BR", "TR"};
+        drawRoundedRect(renderer, posBtnX, ebY + 1.0f, posBtnW, 24.0f, 4.0f, {28, 42, 66, 235}, {90, 145, 230, 200}, 1.0f);
+        fontSmall.drawText(renderer, kPosLabels[posMode], posBtnX + posBtnW * 0.5f, ebY + 6.0f, {180, 220, 255, 255}, TextAlign::Center, 0.85f);
+
         float iy = baseBotY - inputH;
         drawAALine(renderer, boxX + 6.0f, iy, boxX + boxW - 6.0f, iy, 1.0f, {60, 75, 100, 180});
-        std::string prompt = "Chat (/extrap, /avatar 👑): " + chatInputBuffer + "_";
+        std::string prompt = "Chat (@ / @@ / #): " + chatInputBuffer + "_";
+        while (prompt.size() > 8 && fontSmall.measureText(prompt, 1.0f) > boxW - 24.0f) {
+            // Tail-scroll input cleanly when long
+            size_t cut = 1;
+            while (cut < prompt.size() && (static_cast<unsigned char>(prompt[cut]) & 0xC0) == 0x80) cut++;
+            prompt.erase(0, cut);
+        }
         fontSmall.drawText(renderer, prompt, boxX + 12.0f, iy + 9.0f, {255, 255, 255, 255});
+
+        // Web-style @ / @@ / # Player Autocomplete Popup!
+        if (!chatAcMatches.empty()) {
+            int maxShow = std::min(7, (int)chatAcMatches.size());
+            int winStart = 0;
+            if (chatAcSelectedIdx >= maxShow) {
+                winStart = chatAcSelectedIdx - maxShow + 1;
+            }
+            float acRowH = 22.0f;
+            float acHdrH = 20.0f;
+            float acW = std::min(300.0f, boxW - 12.0f);
+            float acH = acHdrH + maxShow * acRowH + 6.0f;
+            float acX = boxX + 6.0f;
+            float acY = isTop ? (baseBotY + 4.0f) : (baseTopY - acH - 4.0f);
+            if (acY < 8.0f) acY = baseBotY + 4.0f;
+
+            drawRoundedRect(renderer, acX, acY, acW, acH, 6.0f, {15, 21, 32, 245}, {80, 140, 225, 230}, 1.4f);
+            std::string acTitle = (chatAcPrefix == "@@") ? "Private Message (Tab/Enter)"
+                                : (chatAcPrefix == "#")  ? "Player ID (Tab/Enter)"
+                                                         : "Mention Player (Tab/Enter)";
+            fontSmall.drawText(renderer, acTitle, acX + 8.0f, acY + 4.0f, {148, 163, 184, 240}, TextAlign::Left, 0.78f);
+
+            for (int r = 0; r < maxShow; ++r) {
+                int idx = winStart + r;
+                const auto& m = chatAcMatches[idx];
+                float ry = acY + acHdrH + r * acRowH;
+                bool sel = (idx == chatAcSelectedIdx);
+                if (sel) {
+                    drawRoundedRect(renderer, acX + 4.0f, ry, acW - 8.0f, acRowH - 2.0f, 4.0f, {45, 95, 175, 220});
+                }
+                SDL_Color teamCol = (m.team == 1) ? SDL_Color{248, 113, 113, 255}
+                                  : (m.team == 2) ? SDL_Color{96, 165, 250, 255}
+                                                  : SDL_Color{148, 163, 184, 255};
+                drawRoundedRect(renderer, acX + 10.0f, ry + 6.0f, 8.0f, 8.0f, 4.0f, teamCol);
+                std::string idLbl = "#" + std::to_string(m.id);
+                fontSmall.drawText(renderer, idLbl, acX + 24.0f, ry + 3.0f, {148, 163, 184, 255}, TextAlign::Left, 0.85f);
+                fontSmall.drawText(renderer, m.name, acX + 64.0f, ry + 3.0f, sel ? SDL_Color{255, 255, 255, 255} : SDL_Color{226, 232, 240, 255}, TextAlign::Left, 0.88f);
+            }
+        }
     }
 
+    renderedChatRows.clear();
     float msgY = baseBotY - inputH - emojiBarH - lineH - 4.0f;
-    for (const auto* m : visibleMsgs) {
-        uint8_t alpha = 255;
-        if (!isChatOpen && m->age > 10.0f) {
-            alpha = static_cast<uint8_t>(std::clamp((14.0f - m->age) / 4.0f, 0.0f, 1.0f) * 255.0f);
-        }
-        SDL_Color col = u32ToColor(m->color, alpha);
-        std::string line = m->isAnnouncement ? m->text : (m->sender + ": " + m->text);
-        float scale = (m->style >= 3) ? 0.9f : 1.0f;
-        fontSmall.drawTextShadow(renderer, line, boxX + 10.0f, msgY, col, TextAlign::Left, scale, 1.2f);
+    for (const auto& wl : wrappedLines) {
+        fontSmall.drawTextShadow(renderer, wl.text, boxX + 10.0f, msgY, wl.color, TextAlign::Left, wl.scale, 1.2f);
+        renderedChatRows.push_back({msgY, msgY + lineH, wl.fullMsg});
         msgY -= lineH;
+    }
+
+    if (chatCopyToastTimer > 0.0f) {
+        float toastW = 78.0f;
+        drawRoundedRect(renderer, boxX + boxW - toastW - 14.0f, baseTopY + 6.0f, toastW, 18.0f, 4.0f,
+                        {18, 52, 42, 235}, {52, 211, 153, 220}, 1.0f);
+        fontSmall.drawText(renderer, "✓ Copied!", boxX + boxW - toastW * 0.5f - 14.0f, baseTopY + 8.5f,
+                           {167, 243, 208, 255}, TextAlign::Center, 0.80f);
+    }
+}
+
+void GameRenderer::scrollRoomLobby(int deltaLines, int mx, int my, int screenW, int screenH) {
+    float modalW = std::min(780.0f, screenW - 40.0f);
+    float modalH = std::min(490.0f, screenH - 80.0f);
+    float modX = (screenW - modalW) * 0.5f;
+    float modY = (screenH - modalH) * 0.5f;
+    float colW = (modalW - 64.0f) / 3.0f;
+    float colY = modY + 64.0f;
+    float colH = modalH - 180.0f;
+
+    // Check if cursor is directly over one of the 3 columns (Red=1, Spec=0, Blue=2)
+    if (my >= colY && my <= colY + colH) {
+        if (mx >= modX + 16.0f && mx <= modX + 16.0f + colW) {
+            lobbyScrollOffset[1] = std::max(0, lobbyScrollOffset[1] + deltaLines);
+            return;
+        }
+        if (mx >= modX + 32.0f + colW && mx <= modX + 32.0f + colW * 2.0f) {
+            lobbyScrollOffset[0] = std::max(0, lobbyScrollOffset[0] + deltaLines);
+            return;
+        }
+        if (mx >= modX + 48.0f + colW * 2.0f && mx <= modX + 48.0f + colW * 3.0f) {
+            lobbyScrollOffset[2] = std::max(0, lobbyScrollOffset[2] + deltaLines);
+            return;
+        }
+    }
+    // Otherwise scroll all 3 columns together
+    for (int t = 0; t < 3; ++t) {
+        lobbyScrollOffset[t] = std::max(0, lobbyScrollOffset[t] + deltaLines);
     }
 }
 
@@ -1550,9 +2360,11 @@ void GameRenderer::drawRoomLobbyModal(SDL_Renderer* renderer, const World& world
     bool isAdmin = isSandbox || (me && me->admin);
     bool canChangeTeam = isAdmin || (!world.teamsLocked && !world.hasMatch);
 
+    // Modern glassmorphism drop shadow + deep obsidian body + steel border
     drawRoundedRect(renderer, mx + 4.0f, my + 6.0f, modalW, modalH, 12.0f, {0, 0, 0, 140});
     drawRoundedRect(renderer, mx, my, modalW, modalH, 12.0f, {13, 17, 26, 248}, {71, 85, 105, 220}, 1.8f);
 
+    // Header: Room Name + Leave Room button
     fontLarge.drawTextShadow(renderer, world.roomName, mx + 24.0f, my + 16.0f, {245, 248, 255, 255}, TextAlign::Left, 0.90f);
     drawRoundedRect(renderer, mx + modalW - 124.0f, my + 13.0f, 108.0f, 30.0f, 6.0f, {185, 28, 28, 220}, {248, 113, 113, 200}, 1.2f);
     fontSmall.drawTextShadow(renderer, "Leave Room", mx + modalW - 70.0f, my + 21.0f, {255, 255, 255, 255}, TextAlign::Center, 0.92f);
@@ -1564,8 +2376,16 @@ void GameRenderer::drawRoomLobbyModal(SDL_Renderer* renderer, const World& world
     float colH = modalH - 180.0f;
 
     auto drawTeamCol = [&](int teamId, float cx, const std::string& title, SDL_Color headerCol, SDL_Color borderCol) {
-        int count = 0;
-        for (const auto& p : world.players) if (p.team == teamId) count++;
+        std::vector<const Player*> teamPlayers;
+        for (const auto& p : world.players) {
+            if (p.team == teamId) teamPlayers.push_back(&p);
+        }
+        int count = static_cast<int>(teamPlayers.size());
+        int maxVisible = std::max(1, static_cast<int>((colH - 48.0f) / 26.0f));
+        int maxScroll = std::max(0, count - maxVisible);
+        lobbyScrollOffset[teamId] = std::clamp(lobbyScrollOffset[teamId], 0, maxScroll);
+        int scrollOff = lobbyScrollOffset[teamId];
+        bool hasScroll = (maxScroll > 0);
 
         std::string label = canChangeTeam ? (title + " [" + std::to_string(count) + "]") : (title + " (Locked)");
         SDL_Color btnBg = canChangeTeam ? headerCol : SDL_Color{30, 41, 59, 200};
@@ -1573,32 +2393,53 @@ void GameRenderer::drawRoomLobbyModal(SDL_Renderer* renderer, const World& world
         drawRoundedRect(renderer, cx, colY, colW, 34.0f, 7.0f, btnBg, borderCol, 1.2f);
         font.drawTextShadow(renderer, label, cx + colW * 0.5f, colY + 9.0f, {255, 255, 255, 255}, TextAlign::Center, 0.88f);
 
+        // Player list column container
         drawRoundedRect(renderer, cx, colY + 40.0f, colW, colH - 40.0f, 7.0f, {10, 14, 22, 235}, {38, 48, 68, 200}, 1.0f);
 
+        float rowW = hasScroll ? (colW - 14.0f) : (colW - 8.0f);
+        float pingRightX = hasScroll ? (cx + colW - 16.0f) : (cx + colW - 10.0f);
         float py = colY + 48.0f;
-        for (const auto& p : world.players) {
-            if (p.team != teamId) continue;
+        for (int idx = scrollOff; idx < count && idx < scrollOff + maxVisible; ++idx) {
+            const Player& p = *teamPlayers[idx];
             if (py + 26.0f > colY + colH) break;
 
+            // Highlight local player
             if (p.id == myPlayerId) {
-                drawRoundedRect(renderer, cx + 4.0f, py - 2.0f, colW - 8.0f, 24.0f, 5.0f, {30, 58, 95, 200}, {56, 189, 248, 180}, 1.0f);
+                drawRoundedRect(renderer, cx + 4.0f, py - 2.0f, rowW, 24.0f, 5.0f, {30, 58, 95, 200}, {56, 189, 248, 180}, 1.0f);
             } else {
-                drawRoundedRect(renderer, cx + 4.0f, py - 2.0f, colW - 8.0f, 24.0f, 5.0f, {17, 24, 38, 160});
+                drawRoundedRect(renderer, cx + 4.0f, py - 2.0f, rowW, 24.0f, 5.0f, {17, 24, 38, 160});
             }
 
+            // Flag badge
             std::string flagStr = "[" + p.flag + "]";
             fontSmall.drawText(renderer, flagStr, cx + 10.0f, py + 3.0f, {148, 163, 184, 255}, TextAlign::Left, 0.86f);
 
+            // Player name with admin crown
             std::string pName = p.admin ? ("👑 " + p.name) : p.name;
             SDL_Color nameCol = p.admin ? SDL_Color{250, 204, 21, 255} : (p.id == myPlayerId ? SDL_Color{255, 255, 255, 255} : SDL_Color{226, 232, 240, 255});
-            std::string pLabel = FontRenderer::clipUTF8Codepoints(pName, 15);
+            std::string pLabel = FontRenderer::clipUTF8Codepoints(pName, 14);
             fontSmall.drawText(renderer, pLabel, cx + 46.0f, py + 3.0f, nameCol, TextAlign::Left, 0.90f);
 
+            // Ping badge with color code
             SDL_Color pingCol = (p.ping < 50) ? SDL_Color{34, 197, 94, 255} : ((p.ping < 110) ? SDL_Color{234, 179, 8, 255} : SDL_Color{239, 68, 68, 255});
             std::string pingStr = std::to_string(p.ping) + "ms";
-            fontSmall.drawTextShadow(renderer, pingStr, cx + colW - 10.0f, py + 3.0f, pingCol, TextAlign::Right, 0.86f);
+            fontSmall.drawTextShadow(renderer, pingStr, pingRightX, py + 3.0f, pingCol, TextAlign::Right, 0.86f);
 
             py += 26.0f;
+        }
+
+        // Vertical scrollbar when column overflows
+        if (hasScroll) {
+            float trackX = cx + colW - 7.0f;
+            float trackY = colY + 46.0f;
+            float trackH = std::max(24.0f, colH - 52.0f);
+            drawRoundedRect(renderer, trackX, trackY, 4.0f, trackH, 2.0f, {25, 34, 50, 180});
+
+            float thumbRatio = std::max(0.18f, static_cast<float>(maxVisible) / static_cast<float>(count));
+            float thumbH = std::max(18.0f, trackH * thumbRatio);
+            float scrollPct = static_cast<float>(scrollOff) / static_cast<float>(maxScroll);
+            float thumbY = trackY + (trackH - thumbH) * scrollPct;
+            drawRoundedRect(renderer, trackX, thumbY, 4.0f, thumbH, 2.0f, {88, 155, 245, 235});
         }
     };
 
@@ -1618,17 +2459,19 @@ void GameRenderer::drawRoomLobbyModal(SDL_Renderer* renderer, const World& world
     float btnH = 34.0f;
 
     if (isAdmin) {
-
+        // Start / Stop match
         SDL_Color matchBg = world.hasMatch ? SDL_Color{185, 28, 28, 235} : SDL_Color{16, 185, 129, 235};
         SDL_Color matchBr = world.hasMatch ? SDL_Color{239, 68, 68, 220} : SDL_Color{52, 211, 153, 220};
         drawRoundedRect(renderer, mx + modalW * 0.5f - btnW - 85.0f, btnY, btnW, btnH, 7.0f, matchBg, matchBr, 1.2f);
         fontSmall.drawTextShadow(renderer, world.hasMatch ? "⏹ Stop Match" : "▶ Start Match",
                                  mx + modalW * 0.5f - btnW * 0.5f - 85.0f, btnY + 10.0f, {255, 255, 255, 255}, TextAlign::Center, 0.92f);
 
+        // Pause / Resume match
         drawRoundedRect(renderer, mx + modalW * 0.5f - 72.5f, btnY, 145.0f, btnH, 7.0f, {217, 119, 6, 235}, {245, 158, 11, 220}, 1.2f);
         fontSmall.drawTextShadow(renderer, (world.pauseTickCounter == 120) ? "▶ Resume [P]" : "⏸ Pause [P]",
                                  mx + modalW * 0.5f, btnY + 10.0f, {255, 255, 255, 255}, TextAlign::Center, 0.92f);
 
+        // Auto Teams
         drawRoundedRect(renderer, mx + modalW * 0.5f + 85.0f, btnY, btnW, btnH, 7.0f, {79, 70, 229, 235}, {129, 140, 248, 220}, 1.2f);
         fontSmall.drawTextShadow(renderer, "⚡ Auto Teams",
                                  mx + modalW * 0.5f + 85.0f + btnW * 0.5f, btnY + 10.0f, {255, 255, 255, 255}, TextAlign::Center, 0.92f);
@@ -1647,9 +2490,9 @@ void GameRenderer::drawMenuTabsHeader(SDL_Renderer* renderer, float x, float y, 
         "🎨 [F3] Visuals & Pitch"
     };
     SDL_Color tabAccents[3] = {
-        {56, 189, 248, 255},
-        {52, 211, 153, 255},
-        {192, 132, 252, 255}
+        {56, 189, 248, 255},   // Neon Sky Blue
+        {52, 211, 153, 255},   // Cyber Emerald
+        {192, 132, 252, 255}   // Vivid Violet
     };
 
     float tabW = (w - 36.0f) / 3.0f;
@@ -1664,6 +2507,7 @@ void GameRenderer::drawMenuTabsHeader(SDL_Renderer* renderer, float x, float y, 
                                  sel ? SDL_Color{255, 255, 255, 255} : SDL_Color{148, 163, 184, 230},
                                  TextAlign::Center, 0.90f);
 
+        // Vibrant accent underline on active tab
         if (sel) {
             drawRoundedRect(renderer, tx + 8.0f, y + 37.0f, tabW - 16.0f, 3.0f, 1.5f, tabAccents[i]);
         }
@@ -1674,22 +2518,27 @@ void GameRenderer::drawMenuTabsHeader(SDL_Renderer* renderer, float x, float y, 
 void GameRenderer::drawSliderRow(SDL_Renderer* renderer, float x, float y, float w, const std::string& label, const std::string& valStr, float normVal, SDL_Color barColor) {
     float clamped = std::clamp(normVal, 0.0f, 1.0f);
 
+    // Left label
     fontSmall.drawText(renderer, label, x + 16.0f, y + 2.0f, {226, 232, 240, 255}, TextAlign::Left, 0.92f);
 
+    // Right value badge in a sleek dark pill
     float tagW = std::max(64.0f, valStr.size() * 8.5f + 16.0f);
     float tagX = x + w - 16.0f - tagW;
     drawRoundedRect(renderer, tagX, y - 1.0f, tagW, 20.0f, 5.0f, {26, 36, 52, 240}, {51, 65, 85, 180}, 1.0f);
     fontSmall.drawTextShadow(renderer, valStr, tagX + tagW * 0.5f, y + 2.0f, barColor, TextAlign::Center, 0.90f);
 
+    // Modern inset groove track
     float barX = x + 16.0f;
     float barY = y + 22.0f;
     float barW = w - 32.0f;
     drawRoundedRect(renderer, barX, barY, barW, 8.0f, 4.0f, {10, 15, 24, 255}, {45, 58, 80, 220}, 1.0f);
 
+    // Filled progress with smooth cap
     if (clamped > 0.005f) {
         drawRoundedRect(renderer, barX, barY, barW * clamped, 8.0f, 4.0f, barColor);
     }
 
+    // Outer thumb ring + white knob + inner colored accent dot
     float knobX = barX + barW * clamped;
     float knobY = barY + 4.0f;
     drawAACircleFilled(renderer, knobX, knobY, 8.0f, {0, 0, 0, 160}, 18);
@@ -1713,24 +2562,30 @@ void GameRenderer::drawUnifiedDashboardModal(SDL_Renderer* renderer, const World
     float x = (screenW - w) * 0.5f;
     float y = (screenH - h) * 0.5f;
 
+    // Accent glow color based on active tab
     SDL_Color accentCol = (activeMenuTab == 0)
-        ? SDL_Color{56, 189, 248, 255}
+        ? SDL_Color{56, 189, 248, 255}   // Neon Sky Blue (Tab 1: Network & Lag)
         : ((activeMenuTab == 1)
-            ? SDL_Color{52, 211, 153, 255}
-            : SDL_Color{192, 132, 252, 255});
+            ? SDL_Color{52, 211, 153, 255}  // Cyber Emerald (Tab 2: Gameplay & Movement)
+            : SDL_Color{192, 132, 252, 255}); // Vivid Violet (Tab 3: Visuals & Field)
 
+    // Modern glassmorphism container: deep obsidian body + neon glow border + outer drop shadow
     drawRoundedRect(renderer, x + 4.0f, y + 6.0f, w, h, 14.0f, {0, 0, 0, 160});
     drawRoundedRect(renderer, x, y, w, h, 14.0f, {13, 17, 26, 252}, accentCol, 1.8f);
 
+    // Top window bar: Modern Client Header + Close [X] Button
     font.drawTextShadow(renderer, "⚡ HAXBALL SUITE // ESPORTS CLIENT", x + 16.0f, y + 14.0f, {241, 245, 249, 255}, TextAlign::Left, 0.88f);
 
+    // Close button [X]
     float closeX = x + w - 38.0f;
     float closeY = y + 10.0f;
     drawRoundedRect(renderer, closeX, closeY, 26.0f, 22.0f, 5.0f, {30, 41, 59, 220}, {71, 85, 105, 180}, 1.0f);
     fontSmall.drawText(renderer, "✕", closeX + 13.0f, closeY + 3.0f, {226, 232, 240, 255}, TextAlign::Center, 0.90f);
 
+    // Tab Header Navigation Bar
     drawMenuTabsHeader(renderer, x, y + 26.0f, w, activeMenuTab + 1);
 
+    // Clip scrollable body region below tabs
     SDL_Rect bodyClip = {
         static_cast<int>(x + 2.0f),
         static_cast<int>(y + 72.0f),
@@ -1742,7 +2597,8 @@ void GameRenderer::drawUnifiedDashboardModal(SDL_Renderer* renderer, const World
     float ry = y + 78.0f - settingsScrollY;
 
     if (activeMenuTab == 0) {
-
+        // TAB 1: Network & Netcode
+        // 1. Extrapolation Slider (-200 .. +500 ms) + Quick Step Buttons
         drawSliderRow(renderer, x, ry, w, "Client Extrapolation:",
                       std::to_string(settings.extrapolationMs) + " ms",
                       (settings.extrapolationMs + 200.0f) / 700.0f, {56, 189, 248, 255});
@@ -1758,28 +2614,26 @@ void GameRenderer::drawUnifiedDashboardModal(SDL_Renderer* renderer, const World
         }
         ry += 28.0f;
 
+        // 2. Input Handicap Slider (0 .. 250 ms)
         drawSliderRow(renderer, x, ry, w, "Ping Delay (/handicap):",
                       std::to_string(settings.handicapMs) + " ms",
                       settings.handicapMs / 250.0f, {52, 211, 153, 255});
         ry += 34.0f;
 
+        // 3. FPS Cap Slider (60 .. 500 = Uncapped)
         std::string fpsStr = (settings.fpsCap >= 500 || settings.fpsCap <= 0) ? "Uncapped" : (std::to_string(settings.fpsCap) + " FPS");
         float fpsNorm = (settings.fpsCap >= 500 || settings.fpsCap <= 0) ? 1.0f : ((settings.fpsCap - 60.0f) / 440.0f);
         drawSliderRow(renderer, x, ry, w, "FPS Limit:", fpsStr, fpsNorm, {251, 191, 36, 255});
         ry += 34.0f;
 
+        // 4. Camera Zoom Slider (0.45x .. 2.60x)
         char zBuf[32];
         std::snprintf(zBuf, sizeof(zBuf), "%.2fx", zoom);
         drawSliderRow(renderer, x, ry, w, "Camera Zoom:",
                       zBuf, (zoom - 0.45f) / 2.15f, {192, 132, 252, 255});
-        ry += 34.0f;
-
-        char smBuf[32];
-        std::snprintf(smBuf, sizeof(smBuf), "%d%%", (int)std::round(settings.cameraSmoothness * 100.0f));
-        drawSliderRow(renderer, x, ry, w, "Camera Smoothness:",
-                      smBuf, (settings.cameraSmoothness - 0.05f) / 0.95f, {45, 212, 191, 255});
         ry += 36.0f;
 
+        // Clickable Toggle Rows
         float stepY = 28.0f;
         auto drawClickRow = [&](const std::string& key, const std::string& val, SDL_Color valCol = {52, 211, 153, 255}) {
             drawRoundedRect(renderer, x + 14.0f, ry, w - 28.0f, 25.0f, 5.0f, {20, 28, 42, 210}, {45, 58, 80, 160}, 1.0f);
@@ -1802,7 +2656,7 @@ void GameRenderer::drawUnifiedDashboardModal(SDL_Renderer* renderer, const World
                      settings.showDesyncGhost ? SDL_Color{251, 191, 36, 255} : SDL_Color{148, 163, 184, 255});
 
     } else if (activeMenuTab == 1) {
-
+        // TAB 2: Gameplay & Tactical Assistance (Clean 2-Column Responsive Grid)
         float colW = (w - 38.0f) * 0.5f;
         float rowH = 24.0f;
 
@@ -1819,6 +2673,7 @@ void GameRenderer::drawUnifiedDashboardModal(SDL_Renderer* renderer, const World
 
             fontSmall.drawText(renderer, title, tx + 8.0f, ty + 3.5f, {245, 248, 255, 255}, TextAlign::Left, 0.85f);
 
+            // Cyber Switch Pill
             float swW = 34.0f;
             float swH = 14.0f;
             float swX = tx + colW - 42.0f;
@@ -1833,10 +2688,11 @@ void GameRenderer::drawUnifiedDashboardModal(SDL_Renderer* renderer, const World
             }
         };
 
+        // Left Column (0..7)
         drawAssistToggleCol(0, 0, "Live Aim Trajectory", assistant.showLiveAimTrajectory);
         drawAssistToggleCol(0, 1, "Ball Roll Trajectory", assistant.showBallRollTrajectory);
         drawAssistToggleCol(0, 2, "Auto-Goal [0]", assistant.autoGoalEnabled);
-        drawAssistToggleCol(0, 3, "10 Men Futsal (OFF IN RS)", assistant.autoGoalAnyGoal);
+        drawAssistToggleCol(0, 3, "Any Goal (10man)", assistant.autoGoalAnyGoal);
         drawAssistToggleCol(0, 4, "Auto-Save [6]", assistant.autoSaveEnabled);
         drawAssistToggleCol(0, 5, "First-Touch Cushion", assistant.firstTouchCushionEnabled);
         drawAssistToggleCol(0, 6, "Auto-Shaker [B]", assistant.autoShakeEnabled);
@@ -1844,6 +2700,7 @@ void GameRenderer::drawUnifiedDashboardModal(SDL_Renderer* renderer, const World
         drawAssistToggleCol(0, 8, "GK Danger Cone", assistant.showGkDangerCone);
         drawAssistToggleCol(0, 9, "Extended Fake Shot", assistant.fakeShotExtendEnabled);
 
+        // Right Column (0..9)
         drawAssistToggleCol(1, 0, "Fake Typing Troll [J]", assistant.fakeTypingActive);
         drawAssistToggleCol(1, 1, "Typing Strobe [U]", assistant.typingSpamEnabled);
         drawAssistToggleCol(1, 2, "Fake Shot Feint [F]", assistant.fakeShotEnabled);
@@ -1857,6 +2714,7 @@ void GameRenderer::drawUnifiedDashboardModal(SDL_Renderer* renderer, const World
 
         ry += 10 * rowH + 6.0f;
 
+        // Sliders (2-Column Grid, 6 rows each)
         float sColW = colW;
         float sRowH = 32.0f;
 
@@ -1865,13 +2723,16 @@ void GameRenderer::drawUnifiedDashboardModal(SDL_Renderer* renderer, const World
             float sy = ry + sRowIdx * sRowH;
             float clamped = std::clamp(normVal, 0.0f, 1.0f);
 
+            // Left label
             fontSmall.drawText(renderer, label, sx + 4.0f, sy + 1.0f, {226, 232, 240, 255}, TextAlign::Left, 0.82f);
 
+            // Right value badge
             float tagW = std::max(52.0f, valStr.size() * 7.5f + 12.0f);
             float tagX = sx + sColW - tagW;
             drawRoundedRect(renderer, tagX, sy - 1.0f, tagW, 17.0f, 4.0f, {26, 36, 52, 240}, {51, 65, 85, 180}, 1.0f);
             fontSmall.drawTextShadow(renderer, valStr, tagX + tagW * 0.5f, sy + 1.5f, barColor, TextAlign::Center, 0.82f);
 
+            // Track
             float barX = sx + 4.0f;
             float barY = sy + 18.0f;
             float barW = sColW - 8.0f;
@@ -1888,6 +2749,7 @@ void GameRenderer::drawUnifiedDashboardModal(SDL_Renderer* renderer, const World
             drawAACircleFilled(renderer, knobX, knobY, 2.2f, barColor, 12);
         };
 
+        // Col 0 Sliders (0..4)
         char agAccBuf[32];
         std::snprintf(agAccBuf, sizeof(agAccBuf), "%d%%", std::clamp(assistant.autoGoalAccuracy, 30, 100));
         drawSliderCol(0, 0, "Auto-Goal Accuracy:", agAccBuf, (std::clamp(assistant.autoGoalAccuracy, 30, 100) - 30.0f) / 70.0f, {52, 211, 153, 255});
@@ -1923,6 +2785,7 @@ void GameRenderer::drawUnifiedDashboardModal(SDL_Renderer* renderer, const World
         else std::snprintf(extFakeBuf, sizeof(extFakeBuf), "+%dt (Unsafe!)", extT);
         drawSliderCol(0, 6, "Fake Extend Hold:", extFakeBuf, extT / 15.0f, extCol);
 
+        // Col 1 Sliders (0..4)
         char aimDistBuf[32];
         std::snprintf(aimDistBuf, sizeof(aimDistBuf), "%d u", std::clamp(assistant.aimLineDistance, 20, 300));
         drawSliderCol(1, 0, "Aim Line Distance:", aimDistBuf, (std::clamp(assistant.aimLineDistance, 20, 300) - 20.0f) / 280.0f, {34, 235, 115, 255});
@@ -1944,6 +2807,7 @@ void GameRenderer::drawUnifiedDashboardModal(SDL_Renderer* renderer, const World
         std::snprintf(tkBuf, sizeof(tkBuf), "%d ticks", assistant.trajectoryPreviewTicks);
         drawSliderCol(1, 4, "Trajectory Lookahead:", tkBuf, (assistant.trajectoryPreviewTicks - 30.0f) / 150.0f, {52, 211, 153, 255});
 
+        // Col 1 Row 5: Any-Goal Exclude Color Swatch Picker
         {
             float sx = x + 14.0f + 1 * (sColW + 10.0f);
             float sy = ry + 5 * sRowH;
@@ -2009,7 +2873,7 @@ void GameRenderer::drawUnifiedDashboardModal(SDL_Renderer* renderer, const World
                            x + w * 0.5f, ry + 4.5f, {56, 189, 248, 255}, TextAlign::Center, 0.82f);
 
     } else if (activeMenuTab == 2) {
-
+        // TAB 3: Visuals & Pitch Theme
         float stepY = 26.0f;
         auto drawSelectorRow = [&](const std::string& key, const std::string& val, SDL_Color valCol) {
             drawRoundedRect(renderer, x + 14.0f, ry, w - 28.0f, 23.0f, 5.0f, {22, 26, 42, 210}, {50, 60, 90, 160}, 1.0f);
@@ -2034,6 +2898,7 @@ void GameRenderer::drawUnifiedDashboardModal(SDL_Renderer* renderer, const World
 
         ry += 4.0f;
 
+        // Sliders
         char trBuf[32];
         std::snprintf(trBuf, sizeof(trBuf), "%d%%", (int)std::round(settings.ballTrailOpacity * 100.0f));
         drawSliderRow(renderer, x, ry, w, "Ball Trail Opacity:",
@@ -2052,6 +2917,7 @@ void GameRenderer::drawUnifiedDashboardModal(SDL_Renderer* renderer, const World
                       haloBuf, (settings.localHaloOpacity - 0.10f) / 0.90f, {45, 212, 191, 255});
         ry += 34.0f;
 
+        // Quick emoji avatars
         float startEx = x + 16.0f;
         float eBtnW = (w - 32.0f) / 14.0f;
         for (int i = 0; i < 14; ++i) {
@@ -2066,6 +2932,7 @@ void GameRenderer::drawUnifiedDashboardModal(SDL_Renderer* renderer, const World
 
     SDL_RenderSetClipRect(renderer, nullptr);
 
+    // Draw sleek scrollbar indicator when content overflows modal height
     if (maxScroll > 1.0f) {
         float trackX = x + w - 7.0f;
         float trackY = y + 76.0f;
@@ -2092,47 +2959,43 @@ OverlayAction GameRenderer::handleOverlayDrag(int mx, int my, int screenW, int s
     float ry = y + 78.0f - settingsScrollY;
 
     if (activeMenuTab == 0) {
-
+        // TAB 1: Network & Netcode
         float barX = x + 16.0f;
         float barW = w - 32.0f;
         if (mx < barX - 8.0f || mx > barX + barW + 8.0f) return OverlayAction::None;
         float pct = std::clamp((mx - barX) / barW, 0.0f, 1.0f);
 
+        // Slider 0: Extrapolation (-200 .. +500 ms)
         if (my >= ry + 12.0f && my <= ry + 34.0f) {
             int rawMs = static_cast<int>(std::round(-200.0f + pct * 700.0f));
             settings.extrapolationMs = (rawMs / 5) * 5;
             return OverlayAction::ExtrapolationChanged;
         }
         ry += 34.0f + 28.0f;
-
+        // Slider 1: Ping Delay (0 .. 250 ms)
         if (my >= ry + 12.0f && my <= ry + 34.0f) {
             settings.handicapMs = static_cast<int>(std::round(pct * 250.0f));
             return OverlayAction::ExtrapolationChanged;
         }
         ry += 34.0f;
-
+        // Slider 2: FPS Cap (60 .. 500 FPS)
         if (my >= ry + 12.0f && my <= ry + 34.0f) {
             settings.fpsCap = static_cast<int>(std::round(60.0f + pct * 440.0f));
             return OverlayAction::AssistanceChanged;
         }
         ry += 34.0f;
-
+        // Slider 3: Camera Zoom (0.45x .. 2.60x)
         if (my >= ry + 12.0f && my <= ry + 34.0f) {
             setZoom(0.45f + pct * 2.15f);
             return OverlayAction::AssistanceChanged;
         }
-        ry += 34.0f;
-
-        if (my >= ry + 12.0f && my <= ry + 34.0f) {
-            settings.cameraSmoothness = 0.05f + pct * 0.95f;
-            return OverlayAction::AssistanceChanged;
-        }
     } else if (activeMenuTab == 1) {
-
+        // TAB 2: Gameplay & Tactical Assistance (2-Column Sliders Grid)
         float colW = (w - 38.0f) * 0.5f;
         float sRowH = 32.0f;
         float slidersY = ry + 10 * 24.0f + 6.0f;
 
+        // Check if mouse is in Left Column (0) or Right Column (1)
         int colIdx = -1;
         float colX0 = x + 14.0f;
         float colX1 = colX0 + colW + 10.0f;
@@ -2155,57 +3018,57 @@ OverlayAction GameRenderer::handleOverlayDrag(int mx, int my, int screenW, int s
                 if (my >= sy + 10.0f && my <= sy + 32.0f) {
                     if (colIdx == 0) {
                         switch (r) {
-                            case 0: {
+                            case 0: { // Auto-Goal Accuracy (30% .. 100%)
                                 assistant.autoGoalAccuracy = 30 + static_cast<int>(std::round(pct * 70.0f));
                                 return OverlayAction::AssistanceChanged;
                             }
-                            case 1: {
+                            case 1: { // Fake Shot Interval (50 .. 1000 ms)
                                 int rawMs = static_cast<int>(std::round(50.0f + pct * 950.0f));
                                 assistant.fakeShotIntervalMs = (rawMs / 10) * 10;
                                 return OverlayAction::AssistanceChanged;
                             }
-                            case 2: {
+                            case 2: { // Auto-Click Cadence (0 .. 1000 ms)
                                 int rawMs = static_cast<int>(std::round(pct * 1000.0f));
                                 assistant.realShotIntervalMs = (rawMs <= 5) ? 0 : (rawMs / 5) * 5;
                                 return OverlayAction::AssistanceChanged;
                             }
-                            case 3: {
+                            case 3: { // Slow Speed (10% .. 90%)
                                 assistant.slowSpeedPercent = 10 + static_cast<int>(std::round(pct * 80.0f));
                                 return OverlayAction::AssistanceChanged;
                             }
-                            case 4: {
+                            case 4: { // Shake Cadence (1 .. 12 ticks)
                                 assistant.autoShakeFrequencyTicks = 1 + static_cast<int>(std::round(pct * 11.0f));
                                 return OverlayAction::AssistanceChanged;
                             }
-                            case 5: {
+                            case 5: { // Fast-Fake Speed [P] (1 .. 10 ticks)
                                 assistant.fastFakeSpeedTicks = 1 + static_cast<int>(std::round(pct * 9.0f));
                                 return OverlayAction::AssistanceChanged;
                             }
-                            case 6: {
+                            case 6: { // Fake Extend Hold (0 = Auto Safe, 1..5 = Safe, 6..15 = Overdrive/Unsafe)
                                 assistant.fakeShotExtendTicks = static_cast<int>(std::round(pct * 15.0f));
                                 return OverlayAction::AssistanceChanged;
                             }
                         }
                     } else if (colIdx == 1) {
                         switch (r) {
-                            case 0: {
+                            case 0: { // Aim Line Distance (20 .. 300 u)
                                 int rawDist = static_cast<int>(std::round(20.0f + pct * 280.0f));
                                 assistant.aimLineDistance = std::clamp((rawDist / 5) * 5, 20, 300);
                                 return OverlayAction::AssistanceChanged;
                             }
-                            case 1: {
+                            case 1: { // Typing Strobe Speed (5 .. 500 ms)
                                 assistant.typingSpamSpeedMs = 5 + static_cast<int>(std::round(pct * 495.0f));
                                 return OverlayAction::AssistanceChanged;
                             }
-                            case 2: {
+                            case 2: { // Moon Orbit (0 .. 15 units)
                                 assistant.ballOrbitDistance = static_cast<int>(std::round(pct * 15.0f));
                                 return OverlayAction::AssistanceChanged;
                             }
-                            case 3: {
+                            case 3: { // Aim Line Opacity (10% .. 100%)
                                 assistant.lineOpacity = 0.10f + pct * 0.90f;
                                 return OverlayAction::AssistanceChanged;
                             }
-                            case 4: {
+                            case 4: { // Lookahead (30 .. 180 ticks)
                                 assistant.trajectoryPreviewTicks = static_cast<int>(std::round(30.0f + pct * 150.0f));
                                 return OverlayAction::AssistanceChanged;
                             }
@@ -2215,26 +3078,26 @@ OverlayAction GameRenderer::handleOverlayDrag(int mx, int my, int screenW, int s
             }
         }
     } else if (activeMenuTab == 2) {
-
+        // TAB 3: Visuals & Field
         float barX = x + 16.0f;
         float barW = w - 32.0f;
         if (mx < barX - 8.0f || mx > barX + barW + 8.0f) return OverlayAction::None;
         float pct = std::clamp((mx - barX) / barW, 0.0f, 1.0f);
 
         ry += 26.0f * 7.0f + 4.0f;
-
+        // Slider 0: Ball Trail Opacity (15% .. 100%)
         if (my >= ry + 12.0f && my <= ry + 34.0f) {
             settings.ballTrailOpacity = 0.15f + pct * 0.85f;
             return OverlayAction::AssistanceChanged;
         }
         ry += 32.0f;
-
+        // Slider 1: Disc Outline Width (1.0 .. 4.5 px)
         if (my >= ry + 12.0f && my <= ry + 34.0f) {
             settings.discOutlineWidth = 1.0f + pct * 3.5f;
             return OverlayAction::AssistanceChanged;
         }
         ry += 32.0f;
-
+        // Slider 2: Local Halo Glow (10% .. 100%)
         if (my >= ry + 12.0f && my <= ry + 34.0f) {
             settings.localHaloOpacity = 0.10f + pct * 0.90f;
             return OverlayAction::AssistanceChanged;
@@ -2244,14 +3107,53 @@ OverlayAction GameRenderer::handleOverlayDrag(int mx, int my, int screenW, int s
 }
 
 OverlayAction GameRenderer::handleOverlayClick(int mx, int my, int screenW, int screenH, const World& world, uint32_t myPlayerId, bool isSandbox) {
-
+    // 0. If Chat is open, check Clickable Emoji Picker Bar & [Pos] corner switcher pill!
     if (isChatOpen) {
-        float boxX = 14.0f;
         float boxW = std::min(560.0f, screenW * 0.48f);
-        float baseBotY = screenH - 14.0f;
+        int posMode = std::clamp(chatPosition, 0, 3);
+        bool isRight = (posMode == 2 || posMode == 3);
+        bool isTop   = (posMode == 1 || posMode == 3);
+        float boxX = isRight ? (screenW - boxW - 14.0f) : 14.0f;
+
+        int visCount = static_cast<int>(renderedChatRows.size());
+        float historyH = (visCount == 0) ? 0.0f : (visCount * 20.0f + 12.0f);
+        float totalH = historyH + 30.0f + 34.0f;
+        float baseTopY = isTop ? 54.0f : (screenH - 14.0f - totalH);
+        float baseBotY = baseTopY + totalH;
+
+        // Click any chat message line to copy it directly to clipboard!
+        if (mx >= boxX && mx <= boxX + boxW - 10.0f) {
+            for (const auto& row : renderedChatRows) {
+                if (my >= row.yTop && my <= row.yBot) {
+                    SDL_SetClipboardText(row.fullText.c_str());
+                    chatCopyToastTimer = 1.6f;
+                    return OverlayAction::AssistanceChanged;
+                }
+            }
+        }
+
         float ebY = baseBotY - 34.0f - 30.0f + 3.0f;
+        float posBtnW = 46.0f;
+        float posBtnX = boxX + boxW - posBtnW - 8.0f;
+        float clrBtnW = 42.0f;
+        float clrBtnX = posBtnX - clrBtnW - 6.0f;
+        float cpyBtnW = 44.0f;
+        float cpyBtnX = clrBtnX - cpyBtnW - 6.0f;
+        if (my >= ebY && my <= ebY + 26.0f && mx >= posBtnX && mx <= posBtnX + posBtnW) {
+            chatPosition = (chatPosition + 1) % 4;
+            return OverlayAction::AssistanceChanged;
+        }
+        if (my >= ebY && my <= ebY + 26.0f && mx >= clrBtnX && mx <= clrBtnX + clrBtnW) {
+            clearChat();
+            return OverlayAction::AssistanceChanged;
+        }
+        if (my >= ebY && my <= ebY + 26.0f && mx >= cpyBtnX && mx <= cpyBtnX + cpyBtnW) {
+            showChatCopyModal = !showChatCopyModal;
+            return OverlayAction::AssistanceChanged;
+        }
+
         float startEx = boxX + 66.0f;
-        if (my >= ebY && my <= ebY + 26.0f && mx >= startEx && mx <= boxX + boxW) {
+        if (my >= ebY && my <= ebY + 26.0f && mx >= startEx && mx < cpyBtnX - 6.0f) {
             int idx = static_cast<int>((mx - startEx) / 28.0f);
             if (idx >= 0 && idx < 14 && chatInputBuffer.size() < 130) {
                 chatInputBuffer += kQuickEmojis[idx];
@@ -2260,6 +3162,7 @@ OverlayAction GameRenderer::handleOverlayClick(int mx, int my, int screenW, int 
         }
     }
 
+    // 1. Top-left quick menu bar ([Tab] Lobby | [F1-F3 / Insert] Client Menu)
     if (mx >= 14 && mx <= 349 && my >= 12 && my <= 44) {
         if (mx < 105) {
             showRoomMenu = !showRoomMenu;
@@ -2269,6 +3172,7 @@ OverlayAction GameRenderer::handleOverlayClick(int mx, int my, int screenW, int 
         return OverlayAction::AssistanceChanged;
     }
 
+    // 2. Top-right HUD quick buttons (-5, +5, Rot 90°)
     float teleW = 285.0f;
     float teleX = screenW - teleW - 14.0f;
     if (my >= 31 && my <= 54) {
@@ -2286,6 +3190,7 @@ OverlayAction GameRenderer::handleOverlayClick(int mx, int my, int screenW, int 
         }
     }
 
+    // 3. Unified Modern Dashboard Modal Clicks (legacy fallback when ImGui is inactive)
     if (showSettingsPanel && !useImGuiDashboard) {
         float w = (activeMenuTab == 1) ? 580.0f : 520.0f;
         float desiredH = (activeMenuTab == 1) ? 620.0f : 510.0f;
@@ -2296,7 +3201,7 @@ OverlayAction GameRenderer::handleOverlayClick(int mx, int my, int screenW, int 
         float y = (screenH - h) * 0.5f;
 
         if (mx >= x && mx <= x + w && my >= y && my <= y + h) {
-
+            // Check Close button [X]
             float closeX = x + w - 38.0f;
             float closeY = y + 10.0f;
             if (mx >= closeX && mx <= closeX + 28.0f && my >= closeY && my <= closeY + 24.0f) {
@@ -2304,6 +3209,7 @@ OverlayAction GameRenderer::handleOverlayClick(int mx, int my, int screenW, int 
                 return OverlayAction::AssistanceChanged;
             }
 
+            // Check Tab Navigation Header
             float tabHeaderY = y + 26.0f;
             if (my >= tabHeaderY + 10.0f && my <= tabHeaderY + 42.0f && mx >= x + 12.0f && mx <= x + w - 12.0f) {
                 float tabW = (w - 36.0f) / 3.0f;
@@ -2315,13 +3221,15 @@ OverlayAction GameRenderer::handleOverlayClick(int mx, int my, int screenW, int 
                 }
             }
 
+            // Check Slider Drags/Clicks inside modal
             auto dragRes = handleOverlayDrag(mx, my, screenW, screenH);
             if (dragRes != OverlayAction::None) return dragRes;
 
             float ry = y + 78.0f - settingsScrollY;
 
             if (activeMenuTab == 0) {
-
+                // Tab 1: Netcode & Lag
+                // Extrapolation quick step buttons
                 float by = ry + 34.0f;
                 float bx = x + 16.0f;
                 float bw = (w - 32.0f - 30.0f) / 7.0f;
@@ -2337,6 +3245,7 @@ OverlayAction GameRenderer::handleOverlayClick(int mx, int my, int screenW, int 
                     }
                 }
 
+                // Clickable rows at bottom of Tab 1
                 float clickY = ry + 34.0f + 28.0f + 34.0f * 3.0f + 36.0f;
                 float stepY = 28.0f;
                 if (mx >= x + 14.0f && mx <= x + w - 14.0f && my >= clickY && my < clickY + stepY * 6.0f) {
@@ -2353,7 +3262,7 @@ OverlayAction GameRenderer::handleOverlayClick(int mx, int my, int screenW, int 
                 return OverlayAction::AssistanceChanged;
 
             } else if (activeMenuTab == 1) {
-
+                // Tab 2: Gameplay & Tactical Assistance (2-Column Grid)
                 float colW = (w - 38.0f) * 0.5f;
                 float rowH = 24.0f;
                 float colX0 = x + 14.0f;
@@ -2396,6 +3305,7 @@ OverlayAction GameRenderer::handleOverlayClick(int mx, int my, int screenW, int 
                     }
                 }
 
+                // Col 1 Row 5: Any-Goal Exclude Color Swatch Picker
                 float slidersY = ry + 10 * rowH + 6.0f;
                 float sRowH = 32.0f;
                 float sx = colX1;
@@ -2425,7 +3335,7 @@ OverlayAction GameRenderer::handleOverlayClick(int mx, int my, int screenW, int 
                 }
                 return OverlayAction::AssistanceChanged;
             } else if (activeMenuTab == 2) {
-
+                // Tab 3: Visuals & Field
                 float stepY = 26.0f;
                 if (mx >= x + 14.0f && mx <= x + w - 14.0f && my >= ry && my < ry + stepY * 7.0f) {
                     int idx = static_cast<int>((my - ry) / stepY);
@@ -2441,6 +3351,7 @@ OverlayAction GameRenderer::handleOverlayClick(int mx, int my, int screenW, int 
                     return OverlayAction::AssistanceChanged;
                 }
 
+                // Emoji Avatar Picker at bottom of Tab 3
                 float ey = ry + stepY * 7.0f + 4.0f + 32.0f * 3.0f + 34.0f;
                 float startEx = x + 16.0f;
                 float eBtnW = (w - 32.0f) / 14.0f;
@@ -2456,6 +3367,7 @@ OverlayAction GameRenderer::handleOverlayClick(int mx, int my, int screenW, int 
         }
     }
 
+    // 6. Room Lobby Modal (Tab) Clicks
     if (world.hasMatch && !showRoomMenu) return OverlayAction::None;
 
     const Player* me = world.getPlayer(myPlayerId);
@@ -2496,4 +3408,4 @@ OverlayAction GameRenderer::handleOverlayClick(int mx, int my, int screenW, int 
     return OverlayAction::None;
 }
 
-}
+} // namespace haxball

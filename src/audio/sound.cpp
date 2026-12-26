@@ -40,7 +40,7 @@ bool SoundManager::init() {
     loadOgg("assets/sounds/join.ogg", joinSound);
     loadOgg("assets/sounds/leave.ogg", leaveSound);
 
-    SDL_PauseAudioDevice(deviceId, 0);
+    SDL_PauseAudioDevice(deviceId, 0); // start playback
     return true;
 }
 
@@ -58,8 +58,9 @@ bool SoundManager::loadOgg(const std::string& path, DecodedAudio& outAudio) {
     outAudio.channels = 2;
     outAudio.sampleRate = 44100;
 
+    // Resample / convert to 44100 Hz stereo
     if (channels == 1) {
-
+        // Mono to stereo
         outAudio.samples.resize(numSamples * 2);
         for (int i = 0; i < numSamples; ++i) {
             outAudio.samples[i * 2] = rawSamples[i];
@@ -126,4 +127,4 @@ void SoundManager::audioCallback(void* userdata, Uint8* stream, int len) {
     }
 }
 
-}
+} // namespace haxball
