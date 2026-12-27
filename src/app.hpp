@@ -43,7 +43,9 @@ private:
     void update(double dt);
     void render(double frameDt);
     void handleOverlayAction(OverlayAction action);
-    void syncSettingsToConfig();
+    void syncSettingsToConfig(bool immediate = false);
+    void flushPendingConfigSave(bool force = false);
+    void syncTextInputState();
 
     void startMultiplayer(const std::string& roomId, const std::string& password = "");
     void startSandbox();
@@ -168,6 +170,11 @@ private:
     bool avatarAnimWasEnabled = false;
     int avatarAnimLastPreset = -1;
     void updateAvatarAnimator(double dt);
+
+    // Debounced config persistence & SDL text input / Windows IME gate
+    bool configSaveDirty = false;
+    std::chrono::steady_clock::time_point configDirtySince{};
+    bool sdlTextInputActive = true;
 };
 
 } // namespace haxball

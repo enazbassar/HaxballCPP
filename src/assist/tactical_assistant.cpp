@@ -1913,7 +1913,8 @@ uint32_t TacticalAssistant::computeInputMask(const World& renderWorld, const Wor
 
     // Player Block [L] (hold): Locks onto nearest opposite-team player & cardinal side relative to them
     // (Left/Right -> imaginary Vertical line they cannot cross; Above/Below -> imaginary Horizontal line they cannot cross).
-    // Uses 0ms live `op.input` prediction + zero-overshoot lateral mirroring + axis-prioritized snap (+41% lateral speed) + pushback!
+    // Uses 9-action 2D Receding-Horizon Minimax MPC with exact 2-disc + stadium-plane collision physics,
+    // 0ms live `op.input` + anti-juke dual-shoulder slip scenarios, relative velocity matching, and proactive jockeying!
     if (holdingPlayerBlockKey && !isOrbitingBall && !isAutoShaking && !isAxisAligning && !isAutoCornerActive() &&
         myPl && myPl->team != 0 && myPl->discIndex >= 0 && myPl->discIndex < (int)authWorld.discs.size() &&
         (authWorld.matchState == 0 || authWorld.matchState == 1) && authWorld.pauseTickCounter == 0) {
@@ -1956,6 +1957,7 @@ uint32_t TacticalAssistant::computeInputMask(const World& renderWorld, const Wor
             if (targetOppPl) {
                 playerBlockOppId = targetOppPl->id;
                 playerBlockSide = -1; // Re-detect cardinal side for new target
+                playerBlockLastMask = 0;
             }
         }
 
@@ -1977,139 +1979,333 @@ uint32_t TacticalAssistant::computeInputMask(const World& renderWorld, const Wor
             }
             isPlayerBlocking = true;
 
-            // 3. Exact 5-tick forward rollout using opponent's LIVE authoritative `op.input` (0ms juke reaction!)
+            // 3. Extract exact physics parameters for both discs
+            bool isVerticalLine = (playerBlockSide == 0 || playerBlockSide == 1);
+            double blockNormal = (playerBlockSide == 0 || playerBlockSide == 2) ? 1.0 : -1.0;
+
+            bool meKicking = ((outMask & 16u) != 0) || myPl->isKicking;
+            double myAcc = meKicking ? pKickAccel : pAccel;
+            double myDmp = meKicking ? pKickDamp  : pDamp;
+
             uint32_t oppIn = targetOppPl->input;
-            double oax = ((oppIn & 8u) ? 1.0 : 0.0) - ((oppIn & 4u) ? 1.0 : 0.0);
-            double oay = ((oppIn & 2u) ? 1.0 : 0.0) - ((oppIn & 1u) ? 1.0 : 0.0);
-            if (oax != 0.0 && oay != 0.0) { oax *= 0.7071067811865475; oay *= 0.7071067811865475; }
             bool oppKicking = ((oppIn & 16u) != 0) || targetOppPl->isKicking;
             double oppAcc = oppKicking ? pKickAccel : pAccel;
             double oppDmp = oppKicking ? pKickDamp  : pDamp;
 
-            Vec2 oppPred = targetOpp->pos;
-            Vec2 oppVelPred = targetOpp->speed;
-            for (int t = 0; t < 5; ++t) {
-                if (oax != 0.0 || oay != 0.0) { oppVelPred.x += oax * oppAcc; oppVelPred.y += oay * oppAcc; }
-                oppPred.x += oppVelPred.x;
-                oppPred.y += oppVelPred.y;
-                oppVelPred.x = oppDmp * (oppVelPred.x + targetOpp->gravity.x);
-                oppVelPred.y = oppDmp * (oppVelPred.y + targetOpp->gravity.y);
-            }
+            double meInvM  = (meD.invMass > 0.0) ? meD.invMass : 0.5;
+            double oppInvM = (targetOpp->invMass > 0.0) ? targetOpp->invMass : 0.5;
+            double massRatioMe = meInvM / (meInvM + oppInvM);
+            double bounceFactor = meD.bCoef * targetOpp->bCoef + 1.0;
+            bool discsCanCollide = ((targetOpp->cMask & meD.cGroup) != 0) && ((targetOpp->cGroup & meD.cMask) != 0);
 
-            // 4. Project into (blockAxis, lateralAxis) coordinates:
-            //    blockNormal points FROM our blocked side TOWARD the opponent (+1 for Left/Above, -1 for Right/Below)
-            bool isVerticalLine = (playerBlockSide == 0 || playerBlockSide == 1);
-            double blockNormal = (playerBlockSide == 0 || playerBlockSide == 2) ? 1.0 : -1.0;
+            double meB  = isVerticalLine ? meD.pos.x : meD.pos.y;
+            double meL  = isVerticalLine ? meD.pos.y : meD.pos.x;
+            double oppB = isVerticalLine ? targetOpp->pos.x : targetOpp->pos.y;
+            double oppL = isVerticalLine ? targetOpp->pos.y : targetOpp->pos.x;
+            double oppLv = isVerticalLine ? targetOpp->speed.y : targetOpp->speed.x;
 
-            double meB   = isVerticalLine ? meD.pos.x : meD.pos.y;
-            double meBv  = isVerticalLine ? meD.speed.x : meD.speed.y;
-            double meL   = isVerticalLine ? meD.pos.y : meD.pos.x;
-            double meLv  = isVerticalLine ? meD.speed.y : meD.speed.x;
-
-            double oppB  = isVerticalLine ? targetOpp->pos.x : targetOpp->pos.y;
-            double oppPB = isVerticalLine ? oppPred.x : oppPred.y;
-            double oppBV = isVerticalLine ? oppVelPred.x : oppVelPred.y;
-            double oppPL = isVerticalLine ? oppPred.y : oppPred.x;
-            double oppLV = isVerticalLine ? oppVelPred.y : oppVelPred.x;
-
-            // Flush contact position on our blocking side (slight -1.5u overlap so we brace firmly against him)
-            double contactBlockCoord = oppPB - blockNormal * (sumR - 1.5);
-
-            // Advance the imaginary line forward whenever he backs away so we keep squeezing his space,
-            // never letting him build a running start!
-            if ((contactBlockCoord - playerBlockLineCoord) * blockNormal > 0.0) {
-                playerBlockLineCoord = contactBlockCoord;
-            }
-
-            // Check if we are properly on the blocking side of the opponent
-            double myDepthOnBlockSide = (oppB - meB) * blockNormal; // >= sumR means cleanly in front of him
-            double targetB = playerBlockLineCoord;
-            double refBV = oppBV;
-
-            if (myDepthOnBlockSide < sumR * 0.45) {
-                // He slipped past our side! Urgently pull back past his front edge to get back in front of him!
-                targetB = oppPB - blockNormal * (sumR + 6.0);
-                playerBlockLineCoord = targetB;
+            // 4. Update anchored barrier line: squeeze space as we claim ground up to their chest,
+            //    never retreat when they push in, and reset only if they truly slip past our plane!
+            double liveContactCoord = oppB - blockNormal * (sumR - 0.8);
+            double myDepthOnBlockSide = (oppB - meB) * blockNormal;
+            if (myDepthOnBlockSide < sumR * 0.35) {
+                playerBlockLineCoord = oppB - blockNormal * (sumR + 6.0);
             } else {
-                // Clamp our standing position tightly to his front edge if he pushes into the line
-                if ((targetB - contactBlockCoord) * blockNormal > 0.0) {
-                    targetB = contactBlockCoord;
+                double claimedCoord = ((meB - liveContactCoord) * blockNormal > 0.0) ? liveContactCoord : meB;
+                if ((claimedCoord - playerBlockLineCoord) * blockNormal > 0.0) {
+                    playerBlockLineCoord = claimedCoord;
                 }
             }
+            const double barrierCoord = playerBlockLineCoord;
 
-            // 5. Exact 1D zero-overshoot stopping-distance controller on both axes
-            auto blockAxisCtrl = [&](double pos, double vel, double target, double matchVel) -> int {
-                double brakeP = pos, v = vel;
-                int bDir = (v > 0.0) ? -1 : ((v < 0.0) ? 1 : 0);
-                if (bDir != 0) {
-                    for (int s = 0; s < 60; ++s) {
-                        double nv = v + bDir * pAccel;
-                        if ((v > 0.0 && nv <= 0.0) || (v < 0.0 && nv >= 0.0)) break;
-                        v = nv;
-                        brakeP += v;
-                        v *= pDamp;
-                    }
+            auto maskToAccelDir = [](uint32_t m, double& ax, double& ay) {
+                ax = ((m & 8u) ? 1.0 : 0.0) - ((m & 4u) ? 1.0 : 0.0);
+                ay = ((m & 2u) ? 1.0 : 0.0) - ((m & 1u) ? 1.0 : 0.0);
+                if (ax != 0.0 && ay != 0.0) {
+                    ax *= 0.7071067811865475;
+                    ay *= 0.7071067811865475;
                 }
-                double err = target - pos;
-                if (std::abs(err) <= 3.0) {
-                    if (matchVel - vel > pAccel * 0.50) return 1;
-                    if (matchVel - vel < -pAccel * 0.50) return -1;
-                    return 0;
-                }
-                if (vel > 0.05) {
-                    if (target > brakeP + 0.8) return 1;
-                    if (target < brakeP - 0.8) return -1;
-                    return 0;
-                } else if (vel < -0.05) {
-                    if (target < brakeP - 0.8) return -1;
-                    if (target > brakeP + 0.8) return 1;
-                    return 0;
-                }
-                return (err > 1.4) ? 1 : ((err < -1.4) ? -1 : 0);
             };
 
-            double rawErrB = targetB - meB;
-            double rawErrL = oppPL - meL;
-            int cmdB = blockAxisCtrl(meB, meBv, targetB, refBV);
-            int cmdL = blockAxisCtrl(meL, meLv, oppPL, oppLV);
+            // Exact 1D relative stopping-distance controller (matches opponent velocity instead of braking to 0!)
+            auto relAxisCtrl = [&](double posErr, double velErrNext, double deadPos, double deadVel) -> int {
+                double rv = -velErrNext; // our excess velocity relative to target's next-tick velocity
+                double drift = 0.0;
+                double v = rv;
+                int bDir = (v > 0.0) ? -1 : ((v < 0.0) ? 1 : 0);
+                if (bDir != 0) {
+                    for (int s = 0; s < 25; ++s) {
+                        double nv = v + bDir * myAcc;
+                        if ((v > 0.0 && nv <= 0.0) || (v < 0.0 && nv >= 0.0)) break;
+                        v = nv;
+                        drift += v;
+                        v *= myDmp;
+                    }
+                }
+                double rem = posErr - drift;
+                if (std::abs(posErr) <= deadPos && std::abs(velErrNext) <= deadVel) return 0;
+                if (rem > deadPos * 0.5) return 1;
+                if (rem < -deadPos * 0.5) return -1;
+                if (velErrNext > deadVel) return 1;
+                if (velErrNext < -deadVel) return -1;
+                return 0;
+            };
 
-            // If we are aligned laterally and he is actively pushing into our line, brace straight back into him!
-            bool oppPushingIntoLine = (oppBV * (-blockNormal) > 0.15) ||
-                                      ((isVerticalLine ? oax : oay) * (-blockNormal) > 0.25);
-            if (myDepthOnBlockSide >= sumR * 0.65 && std::abs(rawErrL) <= sumR * 0.70 &&
-                myDepthOnBlockSide <= sumR + 10.0 && oppPushingIntoLine) {
-                cmdB = (blockNormal > 0.0) ? 1 : -1;
+            // Exact 1-tick 2-disc + stadium-plane physics step (matches World::step + World::stepPhysics)
+            const auto* stad = authWorld.stadium.get();
+            auto stepTwoDiscs = [&](Vec2& mPos, Vec2& mVel, double maxDir, double mayDir,
+                                    Vec2& oPos, Vec2& oVel, double oaxDir, double oayDir) {
+                if (maxDir != 0.0 || mayDir != 0.0) {
+                    mVel.x += maxDir * myAcc;
+                    mVel.y += mayDir * myAcc;
+                }
+                if (oaxDir != 0.0 || oayDir != 0.0) {
+                    oVel.x += oaxDir * oppAcc;
+                    oVel.y += oayDir * oppAcc;
+                }
+                mPos.x += mVel.x;
+                mPos.y += mVel.y;
+                mVel.x = myDmp * (mVel.x + meD.gravity.x);
+                mVel.y = myDmp * (mVel.y + meD.gravity.y);
+
+                oPos.x += oVel.x;
+                oPos.y += oVel.y;
+                oVel.x = oppDmp * (oVel.x + targetOpp->gravity.x);
+                oVel.y = oppDmp * (oVel.y + targetOpp->gravity.y);
+
+                if (discsCanCollide) {
+                    double ux = mPos.x - oPos.x;
+                    double uy = mPos.y - oPos.y;
+                    double distSq = ux * ux + uy * uy;
+                    if (distSq > 1e-12 && distSq <= sumR * sumR) {
+                        double dist = std::sqrt(distSq);
+                        ux /= dist;
+                        uy /= dist;
+                        double overlap = sumR - dist;
+                        double moveMe = overlap * massRatioMe;
+                        mPos.x += ux * moveMe;
+                        mPos.y += uy * moveMe;
+                        double moveOpp = overlap - moveMe;
+                        oPos.x -= ux * moveOpp;
+                        oPos.y -= uy * moveOpp;
+
+                        double relVel = ux * (mVel.x - oVel.x) + uy * (mVel.y - oVel.y);
+                        if (relVel < 0.0) {
+                            relVel *= bounceFactor;
+                            double impMe = massRatioMe * relVel;
+                            mVel.x -= ux * impMe;
+                            mVel.y -= uy * impMe;
+                            double impOpp = relVel - impMe;
+                            oVel.x += ux * impOpp;
+                            oVel.y += uy * impOpp;
+                        }
+                    }
+                }
+
+                if (stad) {
+                    const auto& planes = stad->planes;
+                    for (uint32_t pi : stad->collidablePlaneIndices) {
+                        const auto& q = planes[pi];
+                        if ((q.cMask & meD.cGroup) != 0 && (q.cGroup & meD.cMask) != 0) {
+                            double s = q.dist - (q.normal.x * mPos.x + q.normal.y * mPos.y) + myR;
+                            if (s > 0.0) {
+                                mPos.x += q.normal.x * s;
+                                mPos.y += q.normal.y * s;
+                                double vd = mVel.x * q.normal.x + mVel.y * q.normal.y;
+                                if (vd < 0.0) {
+                                    vd *= (meD.bCoef * q.bCoef + 1.0);
+                                    mVel.x -= vd * q.normal.x;
+                                    mVel.y -= vd * q.normal.y;
+                                }
+                            }
+                        }
+                        if ((q.cMask & targetOpp->cGroup) != 0 && (q.cGroup & targetOpp->cMask) != 0) {
+                            double s = q.dist - (q.normal.x * oPos.x + q.normal.y * oPos.y) + oppR;
+                            if (s > 0.0) {
+                                oPos.x += q.normal.x * s;
+                                oPos.y += q.normal.y * s;
+                                double vd = oVel.x * q.normal.x + oVel.y * q.normal.y;
+                                if (vd < 0.0) {
+                                    vd *= (targetOpp->bCoef * q.bCoef + 1.0);
+                                    oVel.x -= vd * q.normal.x;
+                                    oVel.y -= vd * q.normal.y;
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+
+            // 5. Build 2 opponent scenarios focused on aggressive bulldozing & 0ms mirroring:
+            //    [0] Live authoritative op.input (dominant weight -> zero hesitation, instant pushback!)
+            //    [1] Exposed-shoulder slip guard (subtle tie-breaker so they can't clip past our shoulder)
+            double liveOax = 0.0, liveOay = 0.0;
+            maskToAccelDir(oppIn, liveOax, liveOay);
+
+            double latDiffNow = oppL - meL;
+            int slipLatDir = 0;
+            if (std::abs(latDiffNow) > 1.5) {
+                slipLatDir = (latDiffNow > 0.0) ? 1 : -1;
+            } else if (std::abs(oppLv) > 0.25) {
+                slipLatDir = (oppLv > 0.0) ? 1 : -1;
+            } else {
+                slipLatDir = 0;
             }
 
-            // Axis-Prioritized Snap (+41% pure lateral speed without 0.707 diagonal penalty!):
-            // When we are safely on the blocking side and he tries to juke laterally around us,
-            // dedicate 100% pure single-axis acceleration to mirroring him laterally!
-            double aeb = std::abs(rawErrB), ael = std::abs(rawErrL);
-            if (cmdB != 0 && cmdL != 0) {
-                if (myDepthOnBlockSide >= sumR * 0.65 && ael > 5.0 && ael > aeb * 1.35) {
-                    cmdB = 0;
-                } else if (myDepthOnBlockSide < sumR * 0.45 && aeb > ael * 1.5 && aeb > 8.0) {
-                    cmdL = 0;
+            double slipOax = isVerticalLine ? (-blockNormal) : static_cast<double>(slipLatDir);
+            double slipOay = isVerticalLine ? static_cast<double>(slipLatDir) : (-blockNormal);
+            if (slipOax != 0.0 && slipOay != 0.0) {
+                slipOax *= 0.7071067811865475;
+                slipOay *= 0.7071067811865475;
+            }
+
+            // Ping-adaptive weights: heavily trust live op.input so we aggressively drive & shove them back
+            double pingFactor = std::clamp(static_cast<double>(currentPingMs) / 90.0, 0.0, 1.0);
+            double wLive = 0.88 - 0.10 * pingFactor; // 0.88 @ 0ms -> 0.78 @ 90ms+
+            double wSlip = 1.0 - wLive;              // 0.12 @ 0ms -> 0.22 @ 90ms+
+
+            // Evaluate a 16-tick collision rollout for first-tick action `m0` under opponent input `(oax, oay)`
+            constexpr int kHorizon = 16;
+            auto evalScenario = [&](uint32_t m0, double oax, double oay) -> double {
+                Vec2 mPos = meD.pos, mVel = meD.speed;
+                Vec2 oPos = targetOpp->pos, oVel = targetOpp->speed;
+                double oBlockAcc = (isVerticalLine ? oax : oay) * oppAcc;
+                double oLatAcc   = (isVerticalLine ? oay : oax) * oppAcc;
+                double totalCost = 0.0;
+
+                for (int t = 0; t < kHorizon; ++t) {
+                    double maxDir = 0.0, mayDir = 0.0;
+                    if (t == 0) {
+                        maskToAccelDir(m0, maxDir, mayDir);
+                    } else {
+                        // Aggressive chest-glued bulldozer policy for rollout ticks 1..H-1
+                        double smB  = isVerticalLine ? mPos.x : mPos.y;
+                        double smBv = isVerticalLine ? mVel.x : mVel.y;
+                        double smL  = isVerticalLine ? mPos.y : mPos.x;
+                        double smLv = isVerticalLine ? mVel.y : mVel.x;
+
+                        double soB  = isVerticalLine ? oPos.x : oPos.y;
+                        double soBv = isVerticalLine ? oVel.x : oVel.y;
+                        double soL  = isVerticalLine ? oPos.y : oPos.x;
+                        double soLv = isVerticalLine ? oVel.y : oVel.x;
+
+                        double sDepth = (soB - smB) * blockNormal;
+                        double latErr = soL - smL;
+                        double absLat = std::abs(latErr);
+
+                        double targetL = soL + (sDepth < sumR * 0.55 ? soLv * 2.5 : 0.0);
+                        int cmdL = relAxisCtrl(targetL - smL, (soLv + oLatAcc) - smLv, 1.4, myAcc * 0.40);
+
+                        int cmdB = 0;
+                        if (sDepth < sumR * 0.45) {
+                            // Opponent actually slipped beside/past our hip: cut back in front of their nose!
+                            double targetB = soB - blockNormal * (sumR + 4.0);
+                            cmdB = relAxisCtrl(targetB - smB, (soBv + oBlockAcc) - smBv, 1.5, myAcc * 0.45);
+                        } else {
+                            // In front of them: ALWAYS drive aggressively into their chest (+blockNormal) to pin & shove back!
+                            cmdB = (blockNormal > 0.0) ? 1 : -1;
+                        }
+
+                        // Only drop +blockNormal for +41% pure lateral snap when they are off-center laterally:
+                        // - If they're pushing diagonally into our side shoulder (absLat > 3.2), snap pure-lateral first
+                        //   so circular collision can't wedge them past us, then slam straight into their chest!
+                        bool oppPushingB = (-soBv * blockNormal > 0.08) || (-oBlockAcc * blockNormal > 0.01);
+                        bool oppPullingAwayLat = (latErr * (soLv - smLv) > -0.10) && (absLat > 4.0);
+                        if (cmdB != 0 && cmdL != 0 && sDepth >= sumR * 0.48 &&
+                            ((oppPushingB && absLat > 2.5) || absLat > 7.5 || oppPullingAwayLat)) {
+                            cmdB = 0;
+                        }
+
+                        int mx = isVerticalLine ? cmdB : cmdL;
+                        int my = isVerticalLine ? cmdL : cmdB;
+                        maxDir = static_cast<double>(mx);
+                        mayDir = static_cast<double>(my);
+                        if (mx != 0 && my != 0) {
+                            maxDir *= 0.7071067811865475;
+                            mayDir *= 0.7071067811865475;
+                        }
+                    }
+
+                    stepTwoDiscs(mPos, mVel, maxDir, mayDir, oPos, oVel, oax, oay);
+
+                    double smB  = isVerticalLine ? mPos.x : mPos.y;
+                    double smL  = isVerticalLine ? mPos.y : mPos.x;
+                    double smLv = isVerticalLine ? mVel.y : mVel.x;
+                    double soB  = isVerticalLine ? oPos.x : oPos.y;
+                    double soBv = isVerticalLine ? oVel.x : oVel.y;
+                    double soL  = isVerticalLine ? oPos.y : oPos.x;
+                    double soLv = isVerticalLine ? oVel.y : oVel.x;
+
+                    double sDepth   = (soB - smB) * blockNormal;
+                    double pushBack = (soB - oppB) * blockNormal; // Positive = we shoved them backward!
+                    double pen      = (barrierCoord + blockNormal * sumR - soB) * blockNormal;
+                    double absLat   = std::abs(soL - smL);
+                    double absLatV  = std::abs(soLv - smLv);
+                    double oppBackVel = soBv * blockNormal; // Positive = opponent moving backward away from our side
+                    double distNow  = std::hypot(oPos.x - mPos.x, oPos.y - mPos.y);
+                    bool oppPushingNow = (-soBv * blockNormal > 0.08) || (-oBlockAcc * blockNormal > 0.01);
+
+                    double tf = static_cast<double>(t + 1) / static_cast<double>(kHorizon);
+                    double wT = 0.65 + 1.75 * tf;
+                    double wPush = 0.35 + 2.15 * tf * tf; // Strongly reward sustained pushback at end of horizon!
+                    double closeBoost = (sDepth < sumR + 24.0) ? 1.55 : 1.0;
+
+                    // 1) PRIMARY OBJECTIVE: Physically shove the opponent backward (+blockNormal) & stop all forward progress!
+                    totalCost -= wPush * pushBack * 135.0;
+                    totalCost -= wPush * oppBackVel * 75.0;
+                    if (pen > 0.0) {
+                        totalCost += wPush * (pen * 110.0 + pen * pen * 5.0);
+                    }
+                    // 2) Slip-past prevention: never let them get past our hip!
+                    if (sDepth < sumR * 0.50) {
+                        double slip = sumR * 0.50 - sDepth;
+                        totalCost += wT * (slip * 180.0 + slip * slip * 9.0);
+                    }
+                    // 3) Conditional Anti-Wedge: ONLY when opponent is actively charging into our off-center shoulder,
+                    //    finish squaring up laterally first so they can't slide off our edge!
+                    if (oppPushingNow && distNow <= sumR + 1.2 && absLat > 2.4) {
+                        double wedge = absLat - 2.4;
+                        totalCost += wT * (wedge * 130.0 + wedge * wedge * 8.0);
+                    }
+                    // 4) Stay glued dead-center to their chest laterally so they can't wiggle or slide off our nose!
+                    totalCost += wT * closeBoost * (absLat * 44.0 + absLat * absLat * 1.65);
+                    totalCost += wT * closeBoost * (absLatV * 54.0 + absLatV * absLatV * 7.0);
+                    // 5) Close gap aggressively into solid physical contact (zero breathing room!)
+                    double depthGap = std::max(0.0, sDepth - (sumR - 2.0));
+                    totalCost += wT * (depthGap * 26.0);
+                }
+                return totalCost;
+            };
+
+            // 6. Exhaustively evaluate all 9 candidate movement masks on Tick 0
+            static constexpr uint32_t kMoveMasks[9] = {0u, 1u, 2u, 4u, 8u, 5u, 9u, 6u, 10u};
+            uint32_t bestMask = 0u;
+            double bestCost = 1e18;
+            for (uint32_t m0 : kMoveMasks) {
+                double c = wLive * evalScenario(m0, liveOax, liveOay)
+                         + wSlip * evalScenario(m0, slipOax, slipOay);
+                if (m0 == playerBlockLastMask) {
+                    c -= 1.5; // Subtle anti-jitter tie-breaker
+                }
+                if (c < bestCost) {
+                    bestCost = c;
+                    bestMask = m0;
                 }
             }
 
-            int mx = isVerticalLine ? cmdB : cmdL;
-            int my = isVerticalLine ? cmdL : cmdB;
-
-            outMask &= ~15u;
-            if (my < 0) outMask |= 1u;
-            else if (my > 0) outMask |= 2u;
-            if (mx < 0) outMask |= 4u;
-            else if (mx > 0) outMask |= 8u;
+            playerBlockLastMask = bestMask;
+            outMask = (outMask & ~15u) | bestMask;
         } else {
             isPlayerBlocking = false;
             playerBlockOppId = 0;
             playerBlockSide = -1;
+            playerBlockLastMask = 0;
         }
     } else {
         isPlayerBlocking = false;
         playerBlockOppId = 0;
         playerBlockSide = -1;
+        playerBlockLastMask = 0;
     }
 
     // Precision Horizontal / Vertical Axis Align while holding [Y] (movement-only, throw-in & line-shot helper):

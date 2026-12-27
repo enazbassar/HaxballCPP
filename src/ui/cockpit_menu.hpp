@@ -67,6 +67,7 @@ public:
     // True while the Keys tab is waiting for the user to press a new hotkey
     bool isCapturingKeybind() const { return capturingKeyPtr != nullptr; }
     void cancelKeybindCapture() { capturingKeyPtr = nullptr; capturingKeyName.clear(); }
+    bool wantsTextInput() const;
 
     // Interactive x88 HUD keyboard editing (Ctrl/Alt + feature shortcut + Arrow keys)
     bool isX88EditActive() const { return x88SelectedItem != X88Item::None; }

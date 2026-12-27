@@ -88,11 +88,11 @@ struct EsportsSettings {
             "Moon Pulse (🌑🌒🌓🌔🌕🌔🌓🌒)",
             "Moon Faces (🌜🌚🌛🌝)",
             "Scanner (⬛🟥🟧🟨⬜🟨🟧🟥)",
-            "Clock (🕛🕒🕕🕘)",
-            "Clock 12h",
+            "Pointer Spin (👆👉👇👈)",
+            "Finger Count (✊☝️✌️🤟🖖🖐️)",
             "Smile (😀😃😄😁😆😉)",
-            "Stars (✨⭐🌟💫🌟⭐)",
-            "Hearts (💖🧡💛💚💙💜)",
+            "Hand Wave (👋🤚✋🖐️✋🤚)",
+            "Hands (20 Emojis)",
             "Kurdistan (🔴☀️🟢)",
             "Earth (🌍🌎🌏)",
             "Arrows Spin (⬆️↗️➡️↘️⬇️↙️⬅️↖️)",
@@ -109,11 +109,16 @@ struct EsportsSettings {
         static const std::vector<std::string> kMoonPulse = {"🌑", "🌒", "🌓", "🌔", "🌕", "🌔", "🌓", "🌒"};
         static const std::vector<std::string> kMoonFaces = {"🌜", "🌚", "🌛", "🌝"};
         static const std::vector<std::string> kScanner   = {"⬛", "🟥", "🟧", "🟨", "⬜", "🟨", "🟧", "🟥"};
-        static const std::vector<std::string> kClock4    = {"🕛", "🕒", "🕕", "🕘"};
-        static const std::vector<std::string> kClock12   = {"🕛", "🕐", "🕑", "🕒", "🕓", "🕔", "🕕", "🕖", "🕗", "🕘", "🕙", "🕚"};
+        static const std::vector<std::string> kPoint     = {"👆", "👉", "👇", "👈"};
+        static const std::vector<std::string> kCount     = {"✊", "☝️", "✌️", "🤟", "🖖", "🖐️"};
         static const std::vector<std::string> kSmile     = {"😀", "😃", "😄", "😁", "😆", "😉"};
-        static const std::vector<std::string> kStars     = {"✨", "⭐", "🌟", "💫", "🌟", "⭐"};
-        static const std::vector<std::string> kHearts    = {"💖", "🧡", "💛", "💚", "💙", "💜"};
+        static const std::vector<std::string> kWave      = {"👋", "🤚", "✋", "🖐️", "✋", "🤚"};
+        static const std::vector<std::string> kHands     = {
+            "✊", "👊", "🤛", "🤜", "👍",
+            "👎", "👌", "🤏", "🤞", "✌️",
+            "🤟", "🤘", "🤙", "☝️", "👆",
+            "👉", "👇", "👈", "✋", "🖐️"
+        };
         static const std::vector<std::string> kKurdistan = {"🔴", "☀️", "🟢"};
         static const std::vector<std::string> kEarth     = {"🌍", "🌎", "🌏"};
         static const std::vector<std::string> kArrows    = {"⬆️", "↗️", "➡️", "↘️", "⬇️", "↙️", "⬅️", "↖️"};
@@ -123,11 +128,11 @@ struct EsportsSettings {
             case 2: return kMoonPulse;
             case 3: return kMoonFaces;
             case 4: return kScanner;
-            case 5: return kClock4;
-            case 6: return kClock12;
+            case 5: return kPoint;
+            case 6: return kCount;
             case 7: return kSmile;
-            case 8: return kStars;
-            case 9: return kHearts;
+            case 8: return kWave;
+            case 9: return kHands;
             case 10: return kKurdistan;
             case 11: return kEarth;
             case 12: return kArrows;

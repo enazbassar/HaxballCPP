@@ -9,6 +9,10 @@
 #include <random>
 #include <csignal>
 #include <atomic>
+#ifdef _WIN32
+#include <windows.h>
+#include <mmsystem.h>
+#endif
 
 namespace {
 std::atomic<bool> gSignalQuit{false};
@@ -94,14 +98,21 @@ uint32_t App::resolveSOCD(uint32_t rawMask) {
 App::App() {}
 
 App::~App() {
+    flushPendingConfigSave(true);
     client.disconnect();
     cockpitMenu.shutdown();
     if (sdlRenderer) SDL_DestroyRenderer(sdlRenderer);
     if (window) SDL_DestroyWindow(window);
     SDL_Quit();
+#ifdef _WIN32
+    timeEndPeriod(1);
+#endif
 }
 
 bool App::init(const std::string& autoRoom, bool autoSandbox, bool isTest, bool isVerbose, bool autoLocal25D, bool autoBot5v5, bool autoWatch5v5, const std::string& autoWatchDrill) {
+#ifdef _WIN32
+    timeBeginPeriod(1);
+#endif
     this->testMode = isTest;
     this->verbose = isVerbose;
     this->testTimer = 0.0;
@@ -205,6 +216,7 @@ bool App::init(const std::string& autoRoom, bool autoSandbox, bool isTest, bool 
     gameRenderer.assistant.autoShakeFrequencyTicks = initCfg.autoShakeFrequencyTicks;
     gameRenderer.assistant.ballOrbitEnabled = true;
     gameRenderer.assistant.ballOrbitDistance = initCfg.ballOrbitDistance;
+    gameRenderer.assistant.playerBlockToggleMode = initCfg.playerBlockToggleMode;
     gameRenderer.assistant.fakeTypingActive = initCfg.fakeTypingIndicator;
     gameRenderer.assistant.typingSpamEnabled = initCfg.typingSpammerEnabled;
     gameRenderer.assistant.typingSpamSpeedMs = initCfg.typingSpamSpeedMs;
@@ -1126,7 +1138,7 @@ void App::leaveToBrowser() {
     browser.refresh();
 }
 
-void App::syncSettingsToConfig() {
+void App::syncSettingsToConfig(bool immediate) {
     auto& cfg = AppConfig::get();
     cfg.extrapolationMs = gameRenderer.settings.extrapolationMs;
     cfg.handicapMs = gameRenderer.settings.handicapMs;
@@ -1159,6 +1171,7 @@ void App::syncSettingsToConfig() {
     cfg.autoShakeFrequencyTicks = gameRenderer.assistant.autoShakeFrequencyTicks;
     cfg.ballOrbitEnabled = gameRenderer.assistant.ballOrbitEnabled;
     cfg.ballOrbitDistance = gameRenderer.assistant.ballOrbitDistance;
+    cfg.playerBlockToggleMode = gameRenderer.assistant.playerBlockToggleMode;
     cfg.fakeTypingIndicator = gameRenderer.assistant.fakeTypingActive;
     cfg.typingSpammerEnabled = gameRenderer.assistant.typingSpamEnabled;
     cfg.typingSpamSpeedMs = gameRenderer.assistant.typingSpamSpeedMs;
@@ -1196,7 +1209,35 @@ void App::syncSettingsToConfig() {
     cfg.x88ItemMask = cockpitMenu.x88ItemMask;
     cfg.x88Opacity = cockpitMenu.x88Opacity;
     cfg.x88Scale = cockpitMenu.x88Scale;
-    cfg.save();
+    if (immediate) {
+        cfg.save();
+        configSaveDirty = false;
+    } else {
+        configSaveDirty = true;
+        configDirtySince = std::chrono::steady_clock::now();
+    }
+}
+
+void App::flushPendingConfigSave(bool force) {
+    if (!configSaveDirty) return;
+    if (!force) {
+        auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - configDirtySince).count();
+        if (elapsedMs < 400) return;
+    }
+    AppConfig::get().save();
+    configSaveDirty = false;
+}
+
+void App::syncTextInputState() {
+    bool wantText = (state == AppState::Browser) ||
+                    gameRenderer.isChatOpen ||
+                    (gameRenderer.showSettingsPanel && cockpitMenu.wantsTextInput());
+    if (wantText != sdlTextInputActive) {
+        if (wantText) SDL_StartTextInput();
+        else SDL_StopTextInput();
+        sdlTextInputActive = wantText;
+    }
 }
 
 void App::handleOverlayAction(OverlayAction action) {
@@ -1398,6 +1439,7 @@ void App::handleEvents() {
                 gameRenderer.assistant.autoShakeFrequencyTicks = cfg.autoShakeFrequencyTicks;
                 gameRenderer.assistant.ballOrbitEnabled = cfg.ballOrbitEnabled;
                 gameRenderer.assistant.ballOrbitDistance = cfg.ballOrbitDistance;
+                gameRenderer.assistant.playerBlockToggleMode = cfg.playerBlockToggleMode;
                 gameRenderer.assistant.fakeTypingActive = cfg.fakeTypingIndicator;
                 gameRenderer.assistant.typingSpamEnabled = cfg.typingSpammerEnabled;
                 gameRenderer.assistant.typingSpamSpeedMs = cfg.typingSpamSpeedMs;
@@ -1479,6 +1521,17 @@ void App::handleEvents() {
                     }
                 }
                 if (cockpitMenu.processEvent(rawEvent, true)) {
+                    // Never allow a swallowed SDL_KEYUP to leave movement/kick stuck in rawPhysicalMask
+                    if (event.type == SDL_KEYUP) {
+                        const auto& cfg = AppConfig::get();
+                        const SDL_Keycode sym = AppConfig::resolveKeycode(event.key.keysym);
+                        if (AppConfig::keyMatchesAny(sym, cfg.keyMoveUp, cfg.keyMoveUpAlt)) rawPhysicalMask &= ~1u;
+                        if (AppConfig::keyMatchesAny(sym, cfg.keyMoveDown, cfg.keyMoveDownAlt)) rawPhysicalMask &= ~2u;
+                        if (AppConfig::keyMatchesAny(sym, cfg.keyMoveLeft, cfg.keyMoveLeftAlt)) rawPhysicalMask &= ~4u;
+                        if (AppConfig::keyMatchesAny(sym, cfg.keyMoveRight, cfg.keyMoveRightAlt)) rawPhysicalMask &= ~8u;
+                        if (AppConfig::keyMatchesAny(sym, cfg.keyKick, cfg.keyKickAlt1, cfg.keyKickAlt2, cfg.keyKickAlt3)) rawPhysicalMask &= ~16u;
+                        currentKeyMask = resolveSOCD(rawPhysicalMask);
+                    }
                     continue;
                 }
             }
@@ -1601,21 +1654,21 @@ void App::handleEvents() {
                                 } else if (tokens[1] == "scan" || tokens[1] == "scanner") {
                                     st.avatarAnimPreset = 4; st.avatarAnimEnabled = true;
                                     gameRenderer.addAnnouncement("Avatar Anim: Scanner Bar", 0x34D399, 1);
-                                } else if (tokens[1] == "clock") {
+                                } else if (tokens[1] == "point" || tokens[1] == "pointer") {
                                     st.avatarAnimPreset = 5; st.avatarAnimEnabled = true;
-                                    gameRenderer.addAnnouncement("Avatar Anim: Clock (🕛🕒🕕🕘)", 0x34D399, 1);
-                                } else if (tokens[1] == "clock12" || tokens[1] == "12h") {
+                                    gameRenderer.addAnnouncement("Avatar Anim: Pointer Spin (👆👉👇👈)", 0x34D399, 1);
+                                } else if (tokens[1] == "count" || tokens[1] == "fingers") {
                                     st.avatarAnimPreset = 6; st.avatarAnimEnabled = true;
-                                    gameRenderer.addAnnouncement("Avatar Anim: Clock 12h", 0x34D399, 1);
+                                    gameRenderer.addAnnouncement("Avatar Anim: Finger Count (✊☝️✌️🤟🖖🖐️)", 0x34D399, 1);
                                 } else if (tokens[1] == "smile") {
                                     st.avatarAnimPreset = 7; st.avatarAnimEnabled = true;
                                     gameRenderer.addAnnouncement("Avatar Anim: Smile (😀😃😄😁😆😉)", 0x34D399, 1);
-                                } else if (tokens[1] == "stars" || tokens[1] == "sparkle") {
+                                } else if (tokens[1] == "wave") {
                                     st.avatarAnimPreset = 8; st.avatarAnimEnabled = true;
-                                    gameRenderer.addAnnouncement("Avatar Anim: Stars (✨⭐🌟💫)", 0x34D399, 1);
-                                } else if (tokens[1] == "hearts") {
+                                    gameRenderer.addAnnouncement("Avatar Anim: Hand Wave (👋🤚✋🖐️✋🤚)", 0x34D399, 1);
+                                } else if (tokens[1] == "hands" || tokens[1] == "hand") {
                                     st.avatarAnimPreset = 9; st.avatarAnimEnabled = true;
-                                    gameRenderer.addAnnouncement("Avatar Anim: Hearts", 0x34D399, 1);
+                                    gameRenderer.addAnnouncement("Avatar Anim: Hands (20 Emojis)", 0x34D399, 1);
                                 } else if (tokens[1] == "kurd" || tokens[1] == "kurdistan") {
                                     st.avatarAnimPreset = 10; st.avatarAnimEnabled = true;
                                     gameRenderer.addAnnouncement("Avatar Anim: Kurdistan (🔴☀️🟢)", 0x34D399, 1);
@@ -2035,12 +2088,13 @@ void App::handleEvents() {
             } else {
                 // Active Gameplay & Esports Hotkeys
                 if (event.type == SDL_KEYDOWN) {
+                    const SDL_Keycode resolvedSym = AppConfig::resolveKeycode(event.key.keysym);
                     // Inline x88 HUD keyboard editing (Ctrl/Alt + feature key + Arrow keys)
                     if (!gameRenderer.showSettingsPanel && cockpitMenu.isInitialized()) {
                         auto wPtr = (state == AppState::Multiplayer) ? client.getAuthoritativeWorld() : sandboxWorld;
                         OverlayAction x88Act = OverlayAction::None;
                         if (cockpitMenu.handleX88KeyDown(
-                                event.key.keysym.sym,
+                                resolvedSym,
                                 static_cast<SDL_Keymod>(event.key.keysym.mod),
                                 event.key.repeat != 0,
                                 gameRenderer,
@@ -2060,7 +2114,7 @@ void App::handleEvents() {
                         std::chrono::steady_clock::now().time_since_epoch()).count();
                     int extrapStep = (SDL_GetModState() & KMOD_SHIFT) ? 25 : 5;
                     const auto& cfg = AppConfig::get();
-                    const SDL_Keycode sym = event.key.keysym.sym;
+                    const SDL_Keycode sym = resolvedSym;
                     const bool isNewPress = (event.key.repeat == 0);
 
                     // 1. Movement & Kick (supports multiple bindings + full rebinding/unbinding!)
@@ -2142,7 +2196,18 @@ void App::handleEvents() {
                         } else if (AppConfig::keyMatches(sym, cfg.keyAxisAlign)) {
                             gameRenderer.assistant.holdingAxisAlignKey = true;
                         } else if (AppConfig::keyMatches(sym, cfg.keyPlayerBlock)) {
-                            gameRenderer.assistant.holdingPlayerBlockKey = true;
+                            if (gameRenderer.assistant.playerBlockToggleMode) {
+                                if (isNewPress) {
+                                    gameRenderer.assistant.holdingPlayerBlockKey = !gameRenderer.assistant.holdingPlayerBlockKey;
+                                    gameRenderer.addAnnouncement(
+                                        gameRenderer.assistant.holdingPlayerBlockKey
+                                            ? "Player Block: ON (Toggle)"
+                                            : "Player Block: OFF",
+                                        gameRenderer.assistant.holdingPlayerBlockKey ? 0x38BDF8 : 0x94A3B8, 1);
+                                }
+                            } else {
+                                gameRenderer.assistant.holdingPlayerBlockKey = true;
+                            }
                         } else if (AppConfig::keyMatches(sym, cfg.keyAutoCorner)) {
                             if (isNewPress) {
                                 auto& a = gameRenderer.assistant;
@@ -2426,7 +2491,7 @@ void App::handleEvents() {
                 } else if (event.type == SDL_KEYUP) {
                     uint32_t prevMask = currentKeyMask;
                     const auto& cfg = AppConfig::get();
-                    const SDL_Keycode sym = event.key.keysym.sym;
+                    const SDL_Keycode sym = AppConfig::resolveKeycode(event.key.keysym);
 
                     if (AppConfig::keyMatchesAny(sym, cfg.keyMoveUp, cfg.keyMoveUpAlt)) {
                         rawPhysicalMask &= ~1u;
@@ -2471,7 +2536,9 @@ void App::handleEvents() {
                         gameRenderer.assistant.holdingAxisAlignKey = false;
                     }
                     if (AppConfig::keyMatches(sym, cfg.keyPlayerBlock)) {
-                        gameRenderer.assistant.holdingPlayerBlockKey = false;
+                        if (!gameRenderer.assistant.playerBlockToggleMode) {
+                            gameRenderer.assistant.holdingPlayerBlockKey = false;
+                        }
                     }
                     if (AppConfig::keyMatchesAny(sym, cfg.keyFastFake, cfg.keyFastFakeAlt)) {
                         gameRenderer.assistant.holdingFastFakeKey = false;
@@ -3271,6 +3338,8 @@ void App::run() {
 
         drainClientEvents();
         handleEvents();
+        syncTextInputState();
+        flushPendingConfigSave(false);
 
         // High-frequency server-tick-synced assistant evaluation (zero 60Hz phase lag!)
         processServerTickAssistant(frameTime);

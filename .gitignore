@@ -23,6 +23,7 @@ scratch/
 
 # Local personal runtime config & generated client outputs
 haxball_config.json
+*_auth.txt
 kits_db.json
 gamble_log.csv
 clips/

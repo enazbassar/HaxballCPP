@@ -101,13 +101,15 @@ public:
     bool isAxisAligning = false;          // True when actively aligning on closest cardinal side of ball
     int axisAlignSide = -1;               // -1: unlocked, 0: Left (-X), 1: Right (+X), 2: Top (-Y), 3: Bottom (+Y)
 
-    // Player Block [L] (hold): Locks onto nearest opposite-team player & cardinal side (Left/Right/Above/Below),
-    // defends an imaginary vertical/horizontal barrier line so they cannot advance past it (0ms op.input mirroring + pushback)
-    bool holdingPlayerBlockKey = false;   // True while holding 'L' key
+    // Player Block [L] (Hold or Toggle): Locks onto nearest opposite-team player & cardinal side (Left/Right/Above/Below),
+    // defends an imaginary vertical/horizontal barrier line and bulldozes them backward (0ms op.input mirroring)
+    bool playerBlockToggleMode = false;   // false: Hold key to block, true: Press key to toggle block ON/OFF
+    bool holdingPlayerBlockKey = false;   // True while Player Block is active (held or toggled on)
     bool isPlayerBlocking = false;        // True when actively blocking an opponent on the locked barrier line
     uint32_t playerBlockOppId = 0;        // Currently locked opposite-team player ID
     int playerBlockSide = -1;             // -1: unlocked, 0: Left (vertical X line), 1: Right (vertical X line), 2: Above (horizontal Y line), 3: Below (horizontal Y line)
     double playerBlockLineCoord = 0.0;    // X coordinate of vertical line (side 0/1) or Y coordinate of horizontal line (side 2/3)
+    uint32_t playerBlockLastMask = 0;     // Previous movement mask for micro-jitter hysteresis
 
     // Universal Set-Piece Assistant [G] (Corner, Goal Kick, Throw-In, Free Kick)
     enum class SetPieceType : int { FreeKick = 0, Corner = 1, GoalKick = 2, ThrowIn = 3 };

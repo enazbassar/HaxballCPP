@@ -47,6 +47,7 @@ public:
     int autoShakeFrequencyTicks = 4;  // 1 .. 12 ticks per shake cycle (default 4 ticks)
     bool ballOrbitEnabled = true;     // Moon Satellite Orbit: rapid rotation around the ball when holding [O]
     int ballOrbitDistance = 0;        // 0 .. 15 units clearance (0 = directly touching ball surface without moving it)
+    bool playerBlockToggleMode = false; // Player Block [L] activation mode: false = Hold, true = Toggle
     bool fakeTypingIndicator = false; // Fake Typing Indicator: displays typing speech bubble (...) over player disc while playing
     bool typingSpammerEnabled = false; // Rapid Typing Bubble Strobe/Spam: flashes typing indicator on & off rapidly
     int typingSpamSpeedMs = 100;      // 5 .. 500 ms strobe interval
@@ -164,6 +165,37 @@ public:
     int keyX88Down = SDLK_DOWN;
     int keyX88Left = SDLK_LEFT;
     int keyX88Right = SDLK_RIGHT;
+
+    static inline SDL_Keycode resolveKeycode(const SDL_Keysym& ks) {
+        SDL_Keycode sym = ks.sym;
+        // On Windows with non-US keyboard layouts (Russian, Turkish, Arabic, Greek, etc.),
+        // physical letter/punctuation keys produce Unicode sym > 127 instead of ASCII 'a'..'z'.
+        // Fall back to the physical US-QWERTY keycode via scancode so hotkeys & WASD always work!
+        if ((sym & SDLK_SCANCODE_MASK) == 0 && sym > 127) {
+            SDL_Scancode sc = ks.scancode;
+            if (sc >= SDL_SCANCODE_A && sc <= SDL_SCANCODE_Z) {
+                return static_cast<SDL_Keycode>(SDLK_a + (sc - SDL_SCANCODE_A));
+            }
+            if (sc >= SDL_SCANCODE_1 && sc <= SDL_SCANCODE_9) {
+                return static_cast<SDL_Keycode>(SDLK_1 + (sc - SDL_SCANCODE_1));
+            }
+            switch (sc) {
+                case SDL_SCANCODE_0:            return SDLK_0;
+                case SDL_SCANCODE_MINUS:        return SDLK_MINUS;
+                case SDL_SCANCODE_EQUALS:       return SDLK_EQUALS;
+                case SDL_SCANCODE_LEFTBRACKET:  return SDLK_LEFTBRACKET;
+                case SDL_SCANCODE_RIGHTBRACKET: return SDLK_RIGHTBRACKET;
+                case SDL_SCANCODE_COMMA:        return SDLK_COMMA;
+                case SDL_SCANCODE_PERIOD:       return SDLK_PERIOD;
+                case SDL_SCANCODE_SLASH:        return SDLK_SLASH;
+                case SDL_SCANCODE_SEMICOLON:    return SDLK_SEMICOLON;
+                case SDL_SCANCODE_APOSTROPHE:   return SDLK_QUOTE;
+                case SDL_SCANCODE_GRAVE:        return SDLK_BACKQUOTE;
+                default: break;
+            }
+        }
+        return sym;
+    }
 
     static inline bool keyMatches(SDL_Keycode sym, int bind) {
         return bind != 0 && sym == static_cast<SDL_Keycode>(bind);
@@ -454,6 +486,7 @@ public:
                 if (s.contains("autoShakeFrequencyTicks")) autoShakeFrequencyTicks = s["autoShakeFrequencyTicks"].get<int>();
                 if (s.contains("ballOrbitEnabled")) ballOrbitEnabled = s["ballOrbitEnabled"].get<bool>();
                 if (s.contains("ballOrbitDistance")) ballOrbitDistance = s["ballOrbitDistance"].get<int>();
+                if (s.contains("playerBlockToggleMode")) playerBlockToggleMode = s["playerBlockToggleMode"].get<bool>();
                 if (s.contains("fakeTypingIndicator")) fakeTypingIndicator = s["fakeTypingIndicator"].get<bool>();
                 if (s.contains("typingSpammerEnabled")) typingSpammerEnabled = s["typingSpammerEnabled"].get<bool>();
                 if (s.contains("typingSpamSpeedMs")) typingSpamSpeedMs = s["typingSpamSpeedMs"].get<int>();
@@ -598,6 +631,7 @@ public:
             s["autoShakeFrequencyTicks"] = autoShakeFrequencyTicks;
             s["ballOrbitEnabled"] = ballOrbitEnabled;
             s["ballOrbitDistance"] = ballOrbitDistance;
+            s["playerBlockToggleMode"] = playerBlockToggleMode;
             s["fakeTypingIndicator"] = fakeTypingIndicator;
             s["typingSpammerEnabled"] = typingSpammerEnabled;
             s["typingSpamSpeedMs"] = typingSpamSpeedMs;

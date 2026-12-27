@@ -404,6 +404,10 @@ void CockpitMenu::destroyEmojiTextures() {
     }
 }
 
+bool CockpitMenu::wantsTextInput() const {
+    return initialized && ImGui::GetIO().WantTextInput;
+}
+
 bool CockpitMenu::processEvent(const SDL_Event& rawEvent, bool menuOpen) {
     if (!initialized || !menuOpen) return false;
 
@@ -411,7 +415,7 @@ bool CockpitMenu::processEvent(const SDL_Event& rawEvent, bool menuOpen) {
     if (capturingKeyPtr != nullptr) {
         if (rawEvent.type == SDL_KEYDOWN) {
             if (rawEvent.key.repeat == 0) {
-                SDL_Keycode sym = rawEvent.key.keysym.sym;
+                SDL_Keycode sym = AppConfig::resolveKeycode(rawEvent.key.keysym);
                 if (sym == SDLK_ESCAPE) {
                     capturingKeyPtr = nullptr;
                     capturingKeyName.clear();
@@ -470,8 +474,14 @@ bool CockpitMenu::handleX88KeyDown(
     auto& st = gr.settings;
     const auto& cfg = AppConfig::get();
 
+    auto isBoundToCore = [&](SDL_Keycode k) -> bool {
+        return AppConfig::keyMatchesAny(k, cfg.keyMoveUp, cfg.keyMoveUpAlt, cfg.keyMoveDown, cfg.keyMoveDownAlt) ||
+               AppConfig::keyMatchesAny(k, cfg.keyMoveLeft, cfg.keyMoveLeftAlt, cfg.keyMoveRight, cfg.keyMoveRightAlt) ||
+               AppConfig::keyMatchesAny(k, cfg.keyKick, cfg.keyKickAlt1, cfg.keyKickAlt2, cfg.keyKickAlt3);
+    };
+
     // 1. Ctrl or Alt + feature shortcut selects (or deselects) that row on x88 (uses live AppConfig keybinds!)
-    if ((mods & (KMOD_CTRL | KMOD_ALT)) != 0) {
+    if ((mods & (KMOD_CTRL | KMOD_ALT)) != 0 && !isBoundToCore(sym)) {
         X88Item hit = X88Item::None;
         if (AppConfig::keyMatches(sym, cfg.keyAutoGoal)) {
             hit = X88Item::AutoGoal;
@@ -582,14 +592,11 @@ bool CockpitMenu::handleX88KeyDown(
         return items;
     };
 
-    // 3. Configurable x88 Up / Down keys navigate x88 rows (don't steal if user bound them to movement!)
+    // 3. Configurable x88 Up / Down keys navigate x88 rows (never steal keys bound to movement/kick unless Ctrl/Alt held!)
     bool isX88Up   = AppConfig::keyMatches(sym, cfg.keyX88Up);
     bool isX88Down = AppConfig::keyMatches(sym, cfg.keyX88Down);
     if (isX88Up || isX88Down) {
-        bool boundToMove =
-            AppConfig::keyMatchesAny(sym, cfg.keyMoveUp, cfg.keyMoveUpAlt, cfg.keyMoveDown, cfg.keyMoveDownAlt) ||
-            AppConfig::keyMatchesAny(sym, cfg.keyMoveLeft, cfg.keyMoveLeftAlt, cfg.keyMoveRight, cfg.keyMoveRightAlt);
-        if (boundToMove && x88SelectedItem == X88Item::None) {
+        if (isBoundToCore(sym) && (mods & (KMOD_CTRL | KMOD_ALT)) == 0) {
             return false;
         }
         auto items = getVisibleItems();
@@ -620,9 +627,13 @@ bool CockpitMenu::handleX88KeyDown(
     }
 
     // 4. Configurable x88 Left / Right keys adjust the selected row's slider value (or toggle boolean)
+    //    Never steal keys bound to movement/kick unless Ctrl/Alt is held!
     bool isX88Left  = AppConfig::keyMatches(sym, cfg.keyX88Left);
     bool isX88Right = AppConfig::keyMatches(sym, cfg.keyX88Right);
     if ((isX88Left || isX88Right) && x88SelectedItem != X88Item::None) {
+        if (isBoundToCore(sym) && (mods & (KMOD_CTRL | KMOD_ALT)) == 0) {
+            return false;
+        }
         int dir = isX88Right ? 1 : -1;
         bool fast = (mods & KMOD_SHIFT) != 0;
 
@@ -752,6 +763,14 @@ bool CockpitMenu::handleX88KeyDown(
             case X88Item::MoonOrbit:
                 a.ballOrbitDistance = std::clamp(a.ballOrbitDistance + dir, 0, 15);
                 outAction = OverlayAction::AssistanceChanged;
+                break;
+
+            case X88Item::PlayerBlock:
+                if (!isRepeat) {
+                    a.playerBlockToggleMode = !a.playerBlockToggleMode;
+                    if (!a.playerBlockToggleMode) a.holdingPlayerBlockKey = false;
+                    outAction = OverlayAction::AssistanceChanged;
+                }
                 break;
 
             case X88Item::SlowMove:
@@ -1012,15 +1031,19 @@ void CockpitMenu::drawX88Overlay(
     if (isX88ItemEnabled(X88Item::PlayerBlock)) {
         bool sel = (x88SelectedItem == X88Item::PlayerBlock);
         if (a.holdingPlayerBlockKey || !x88ActiveOnly || sel) {
-            const char* sideTag = "HOLD";
+            const char* sideTag = a.playerBlockToggleMode ? "ON" : "HOLD";
             if (a.isPlayerBlocking) {
                 if (a.playerBlockSide == 0) sideTag = "LEFT |";
                 else if (a.playerBlockSide == 1) sideTag = "| RIGHT";
                 else if (a.playerBlockSide == 2) sideTag = "ABOVE -";
                 else if (a.playerBlockSide == 3) sideTag = "BELOW -";
             }
+            const char* modeHint = a.playerBlockToggleMode ? " (Toggle)" : " (Hold)";
+            std::string valStr = a.holdingPlayerBlockKey
+                ? std::string(sideTag)
+                : (std::string("OFF") + ((sel || x88AlwaysShowValues) ? modeHint : ""));
             pushRow(X88Item::PlayerBlock, "Player Block", cfg.keyPlayerBlock,
-                    a.holdingPlayerBlockKey ? sideTag : "OFF",
+                    valStr.c_str(),
                     a.holdingPlayerBlockKey ? colOn : colOff,
                     a.holdingPlayerBlockKey, -1);
         }
@@ -1770,6 +1793,18 @@ void CockpitMenu::renderAssistTab(GameRenderer& gr, const World* world, OverlayA
         action = OverlayAction::AssistanceChanged;
     }
 
+    // Player Block Mode selector (Hold vs Toggle) in Column 1's open space
+    dl->AddText(ImVec2(c1x + 7.0f, r0y + rowStep * 6 + 6.0f), gTheme.textDim,
+                klTag("Player Block", cfg.keyPlayerBlock).c_str());
+    ImGui::SetCursorScreenPos(ImVec2(c1x, r0y + rowStep * 7));
+    const char* pblkModeOpts[2] = {"Hold", "Toggle"};
+    int pblkModeIdx = a.playerBlockToggleMode ? 1 : 0;
+    if (uiSegmented("##seg_pblk_mode", nullptr, pblkModeOpts, 2, pblkModeIdx, colW)) {
+        a.playerBlockToggleMode = (pblkModeIdx == 1);
+        if (!a.playerBlockToggleMode) a.holdingPlayerBlockKey = false;
+        action = OverlayAction::AssistanceChanged;
+    }
+
     // Column 2: Lines & Tech
     ImGui::SetCursorScreenPos(ImVec2(c2x, r0y + rowStep * 0));
     if (uiFlatToggle("##tg_aim", "Live Aim Line",   "",                                a.showLiveAimTrajectory,  colW)) action = OverlayAction::AssistanceChanged;
@@ -2247,7 +2282,7 @@ void CockpitMenu::renderCameraTab(GameRenderer& gr, OverlayAction& action, float
         }
     }
 
-    // Panel 3: VIP Avatar Animator (Moons, Sweeps, Clock, Smile, Stars, Hearts)
+    // Panel 3: VIP Avatar Animator (Moons, Hands, Directions)
     ImVec2 p3(p1.x, p2.y + 362.0f);
     uiPanelBg(p3, W, 126.0f);
     float iy3 = p3.y + 8.0f;
@@ -2263,11 +2298,11 @@ void CockpitMenu::renderCameraTab(GameRenderer& gr, OverlayAction& action, float
 
     iy3 += 28.0f;
     ImGui::SetCursorScreenPos(ImVec2(ix, iy3));
-    const char* moonPresets[7] = {"Cycle", "Sweep", "Pulse", "Faces", "Scan", "Earth", "Kurd"};
-    static constexpr int kRow1Map[7] = {0, 1, 2, 3, 4, 11, 10};
+    const char* moonPresets[8] = {"Cycle", "Sweep", "Pulse", "Faces", "Scan", "Earth", "Kurd", "Smile"};
+    static constexpr int kRow1Map[8] = {0, 1, 2, 3, 4, 11, 10, 7};
     int preRow1 = -1;
-    for (int k = 0; k < 7; ++k) if (st.avatarAnimPreset == kRow1Map[k]) preRow1 = k;
-    if (uiSegmented("##seg_avm", "Moons / Fun", moonPresets, 7, preRow1, innerW)) {
+    for (int k = 0; k < 8; ++k) if (st.avatarAnimPreset == kRow1Map[k]) preRow1 = k;
+    if (uiSegmented("##seg_avm", "Moons / Fun", moonPresets, 8, preRow1, innerW)) {
         st.avatarAnimPreset = kRow1Map[preRow1];
         st.avatarAnimEnabled = true;
         action = OverlayAction::AssistanceChanged;
@@ -2275,11 +2310,11 @@ void CockpitMenu::renderCameraTab(GameRenderer& gr, OverlayAction& action, float
 
     iy3 += 28.0f;
     ImGui::SetCursorScreenPos(ImVec2(ix, iy3));
-    const char* iconPresets[8] = {"Clock", "12h", "Smile", "Stars", "Hearts", "Spin", "Move", "Rev"};
-    static constexpr int kRow2Map[8] = {5, 6, 7, 8, 9, 12, 13, 14};
+    const char* handPresets[7] = {"Hands", "Point", "Count", "Wave", "Spin", "Move", "Rev"};
+    static constexpr int kRow2Map[7] = {9, 5, 6, 8, 12, 13, 14};
     int preRow2 = -1;
-    for (int k = 0; k < 8; ++k) if (st.avatarAnimPreset == kRow2Map[k]) preRow2 = k;
-    if (uiSegmented("##seg_avi", "Icons / Dir", iconPresets, 8, preRow2, innerW)) {
+    for (int k = 0; k < 7; ++k) if (st.avatarAnimPreset == kRow2Map[k]) preRow2 = k;
+    if (uiSegmented("##seg_avi", "Hands / Dir", handPresets, 7, preRow2, innerW)) {
         st.avatarAnimPreset = kRow2Map[preRow2];
         st.avatarAnimEnabled = true;
         action = OverlayAction::AssistanceChanged;
@@ -3012,7 +3047,7 @@ void CockpitMenu::renderKeysTab(OverlayAction& action, float W) {
         {"orbdir",   "Orbit Direction",       "Flip",     3, &cfg.keyAvatarSpam,    SDLK_i},
         {"slow",     "Slow Move",             "Hold",     3, &cfg.keySlowMove,      SDLK_m},
         {"align",    "Axis Align (Throw-In)", "Hold",     3, &cfg.keyAxisAlign,     SDLK_y},
-        {"pblk",     "Player Block (Line)",   "Hold",     3, &cfg.keyPlayerBlock,   SDLK_l},
+        {"pblk",     "Player Block (Line)",   cfg.playerBlockToggleMode ? "Toggle" : "Hold", 3, &cfg.keyPlayerBlock, SDLK_l},
         {"setp",     "Set-Piece Popup",       "Popup",    3, &cfg.keyAutoCorner,    SDLK_g},
         {"slide",    "RS Slide Macro",        "Macro",    3, &cfg.keySlide,         SDLK_c},
         {"spr_1",    "RS Sprint / Camera",    "Macro",    3, &cfg.keySprint,        SDLK_v},
