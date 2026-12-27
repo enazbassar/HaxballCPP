@@ -1230,6 +1230,10 @@ void App::flushPendingConfigSave(bool force) {
 }
 
 void App::syncTextInputState() {
+#ifdef _WIN32
+    // On Windows, stop SDL text input during active gameplay so Windows IME never buffers/eats hotkeys.
+    // On macOS, avoid toggling SDL_StartTextInput/SDL_StopTextInput dynamically because Cocoa adds/removes
+    // an NSTextInputClient subview over the Metal layer, causing a visible 1-frame flicker on chat open/close!
     bool wantText = (state == AppState::Browser) ||
                     gameRenderer.isChatOpen ||
                     (gameRenderer.showSettingsPanel && cockpitMenu.wantsTextInput());
@@ -1238,6 +1242,7 @@ void App::syncTextInputState() {
         else SDL_StopTextInput();
         sdlTextInputActive = wantText;
     }
+#endif
 }
 
 void App::handleOverlayAction(OverlayAction action) {
@@ -1571,7 +1576,7 @@ void App::handleEvents() {
                         gameRenderer.chatInputBuffer += event.text.text;
                     }
                 } else if (event.type == SDL_KEYDOWN) {
-                    if (event.key.keysym.sym == SDLK_RETURN || event.key.keysym.sym == SDLK_KP_ENTER) {
+                    if ((event.key.keysym.sym == SDLK_RETURN || event.key.keysym.sym == SDLK_KP_ENTER) && event.key.repeat == 0) {
                         if (gameRenderer.hasChatAutocomplete()) {
                             gameRenderer.acceptChatAutocomplete();
                             continue;
@@ -2166,7 +2171,7 @@ void App::handleEvents() {
 
                     // 2. Chat, Lobby, Menu, Assists, Hold Tech, Macros, Camera & Network
                     if (!handledCore) {
-                        if (AppConfig::keyMatchesAny(sym, cfg.keyChat, cfg.keyChatAlt) || sym == SDLK_KP_ENTER) {
+                        if (isNewPress && (AppConfig::keyMatchesAny(sym, cfg.keyChat, cfg.keyChatAlt) || sym == SDLK_KP_ENTER)) {
                             if (!gameRenderer.assistant.fakeTypingActive) {
                                 rawPhysicalMask = 0;
                                 currentKeyMask = 0;
