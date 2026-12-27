@@ -197,6 +197,29 @@ public:
         return sym;
     }
 
+    static inline SDL_Scancode usFallbackScancode(SDL_Keycode sym) {
+        if (sym >= SDLK_a && sym <= SDLK_z) {
+            return static_cast<SDL_Scancode>(SDL_SCANCODE_A + (sym - SDLK_a));
+        }
+        if (sym >= SDLK_1 && sym <= SDLK_9) {
+            return static_cast<SDL_Scancode>(SDL_SCANCODE_1 + (sym - SDLK_1));
+        }
+        switch (sym) {
+            case SDLK_0:            return SDL_SCANCODE_0;
+            case SDLK_MINUS:        return SDL_SCANCODE_MINUS;
+            case SDLK_EQUALS:       return SDL_SCANCODE_EQUALS;
+            case SDLK_LEFTBRACKET:  return SDL_SCANCODE_LEFTBRACKET;
+            case SDLK_RIGHTBRACKET: return SDL_SCANCODE_RIGHTBRACKET;
+            case SDLK_COMMA:        return SDL_SCANCODE_COMMA;
+            case SDLK_PERIOD:       return SDL_SCANCODE_PERIOD;
+            case SDLK_SLASH:        return SDL_SCANCODE_SLASH;
+            case SDLK_SEMICOLON:    return SDL_SCANCODE_SEMICOLON;
+            case SDLK_QUOTE:        return SDL_SCANCODE_APOSTROPHE;
+            case SDLK_BACKQUOTE:    return SDL_SCANCODE_GRAVE;
+            default:                return SDL_SCANCODE_UNKNOWN;
+        }
+    }
+
     static inline bool keyMatches(SDL_Keycode sym, int bind) {
         return bind != 0 && sym == static_cast<SDL_Keycode>(bind);
     }

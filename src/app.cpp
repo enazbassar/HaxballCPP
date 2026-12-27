@@ -2766,28 +2766,45 @@ void App::triggerSandboxGamble(const std::string& chatMsg) {
 void App::update(double dt) {
     gameRenderer.assistant.updateTimers(static_cast<float>(dt));
 
-    // Reconcile physical WASD/kick state against SDL keyboard state so keys never get stuck
-    // or swallowed when opening/closing the F3 menu or switching windows.
+    // Reconcile physical movement/kick state against SDL keyboard state using LIVE AppConfig bindings
+    // so custom keybinds (e.g., Arrow keys) work seamlessly and keys never get stuck when opening menus.
     if ((state == AppState::Multiplayer || state == AppState::Sandbox) && !gameRenderer.isChatOpen) {
-        const Uint8* ks = SDL_GetKeyboardState(nullptr);
-        if (ks) {
+        int numKeys = 0;
+        const Uint8* ks = SDL_GetKeyboardState(&numKeys);
+        if (ks && numKeys > 0) {
+            const auto& cfg = AppConfig::get();
+            auto isBindDown = [&](int bind) -> bool {
+                if (bind == 0) return false;
+                SDL_Keycode kc = static_cast<SDL_Keycode>(bind);
+                SDL_Scancode sc = SDL_GetScancodeFromKey(kc);
+                if (sc == SDL_SCANCODE_UNKNOWN) {
+                    sc = AppConfig::usFallbackScancode(kc);
+                }
+                return sc != SDL_SCANCODE_UNKNOWN && static_cast<int>(sc) < numKeys && ks[sc] != 0;
+            };
+
+            bool upDown    = isBindDown(cfg.keyMoveUp)    || isBindDown(cfg.keyMoveUpAlt);
+            bool downDown  = isBindDown(cfg.keyMoveDown)  || isBindDown(cfg.keyMoveDownAlt);
+            bool leftDown  = isBindDown(cfg.keyMoveLeft)  || isBindDown(cfg.keyMoveLeftAlt);
+            bool rightDown = isBindDown(cfg.keyMoveRight) || isBindDown(cfg.keyMoveRightAlt);
+            bool kickDown  = isBindDown(cfg.keyKick)      || isBindDown(cfg.keyKickAlt1) ||
+                             isBindDown(cfg.keyKickAlt2)  || isBindDown(cfg.keyKickAlt3);
+
             uint32_t prevRaw = rawPhysicalMask;
-            if (!ks[SDL_SCANCODE_W]) rawPhysicalMask &= ~1u;
-            if (!ks[SDL_SCANCODE_S]) rawPhysicalMask &= ~2u;
-            if (!ks[SDL_SCANCODE_A]) rawPhysicalMask &= ~4u;
-            if (!ks[SDL_SCANCODE_D]) rawPhysicalMask &= ~8u;
-            if (!ks[SDL_SCANCODE_SPACE] && !ks[SDL_SCANCODE_X] &&
-                !ks[SDL_SCANCODE_LCTRL] && !ks[SDL_SCANCODE_RCTRL] &&
-                !ks[SDL_SCANCODE_LSHIFT] && !ks[SDL_SCANCODE_RSHIFT]) {
-                rawPhysicalMask &= ~16u;
-            }
+            if (!upDown)    rawPhysicalMask &= ~1u;
+            if (!downDown)  rawPhysicalMask &= ~2u;
+            if (!leftDown)  rawPhysicalMask &= ~4u;
+            if (!rightDown) rawPhysicalMask &= ~8u;
+            if (!kickDown)  rawPhysicalMask &= ~16u;
+
             if (!gameRenderer.showSettingsPanel && !gameRenderer.showRoomMenu) {
                 uint64_t nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
                     std::chrono::steady_clock::now().time_since_epoch()).count();
-                if (ks[SDL_SCANCODE_W] && !(rawPhysicalMask & 1u)) { rawPhysicalMask |= 1u; pressTimeUp = nowNs; }
-                if (ks[SDL_SCANCODE_S] && !(rawPhysicalMask & 2u)) { rawPhysicalMask |= 2u; pressTimeDown = nowNs; }
-                if (ks[SDL_SCANCODE_A] && !(rawPhysicalMask & 4u)) { rawPhysicalMask |= 4u; pressTimeLeft = nowNs; }
-                if (ks[SDL_SCANCODE_D] && !(rawPhysicalMask & 8u)) { rawPhysicalMask |= 8u; pressTimeRight = nowNs; }
+                if (upDown    && !(rawPhysicalMask & 1u))  { rawPhysicalMask |= 1u;  pressTimeUp = nowNs; }
+                if (downDown  && !(rawPhysicalMask & 2u))  { rawPhysicalMask |= 2u;  pressTimeDown = nowNs; }
+                if (leftDown  && !(rawPhysicalMask & 4u))  { rawPhysicalMask |= 4u;  pressTimeLeft = nowNs; }
+                if (rightDown && !(rawPhysicalMask & 8u))  { rawPhysicalMask |= 8u;  pressTimeRight = nowNs; }
+                if (kickDown  && !(rawPhysicalMask & 16u)) { rawPhysicalMask |= 16u; }
             }
             if (rawPhysicalMask != prevRaw) {
                 currentKeyMask = resolveSOCD(rawPhysicalMask);
